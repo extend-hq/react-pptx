@@ -130,7 +130,8 @@ function blobToDataUrl(blob: Blob, signal?: AbortSignal): Promise<string> {
 }
 
 async function inlineResourceUrl(url: string, signal?: AbortSignal): Promise<string> {
-  if (!/^(?:blob:|https?:)/i.test(url)) return url;
+  if (/^(?:data:|#)/i.test(url)) return url;
+  if (!/^blob:/i.test(url)) return 'data:,';
   try {
     const response = await fetch(url, signal ? { signal } : undefined);
     if (!response.ok) return url;
