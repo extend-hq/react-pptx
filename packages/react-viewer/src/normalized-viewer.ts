@@ -1986,7 +1986,6 @@ export class NormalizedPresentationViewer {
         media.style.height = '100%';
         if (poster) media.style.transform = transforms.join(' ');
         if (node.assetId) this.applyAsset(node.assetId, (url) => (media.src = url), node.id);
-        else if (externalSource) media.src = externalSource;
         if (node.posterAssetId && media instanceof HTMLVideoElement) {
           this.applyAsset(node.posterAssetId, (url) => (media.poster = url), node.id);
         }

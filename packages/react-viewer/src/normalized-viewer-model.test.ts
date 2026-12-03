@@ -231,14 +231,22 @@ describe('normalized viewer model features', () => {
       poster,
       playback: { trimStartMs: 1500, trimEndMs: 500 },
     };
-    const { container, viewer } = await render(presentation([media]));
+    const document = presentation([{ ...media, assetId: 'video' }, { ...media, id: 'linked' }]);
+    document.assets.video = {
+      id: 'video',
+      contentType: 'video/mp4',
+      byteLength: 3,
+      data: new Uint8Array([1, 2, 3]),
+    };
+    const { container, viewer } = await render(document);
 
     const node = container.querySelector<HTMLElement>('[data-rpv-node-id="clip"]')!;
     const video = node.querySelector('video')!;
     const button = node.querySelector('button')!;
     expect(node.querySelector('[data-rpv-node-id="poster"] img')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
     expect(video.hidden).toBe(true);
-    expect(video.getAttribute('src')).toBe('https://media.example.com/launch.mp4');
+    expect(video.getAttribute('src')).toBe('blob:mock-asset');
+    expect(container.querySelector('[data-rpv-node-id="linked"] video')?.getAttribute('src')).toBeNull();
     expect(video.preload).toBe('none');
     expect(button.getAttribute('aria-label')).toBe('Play Launch video');
 
