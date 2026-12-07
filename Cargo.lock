@@ -241,9 +241,9 @@ dependencies = [
 
 [[package]]
 name = "duke-slides"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "057abd3c398c8f9be5970dbacf85a57f0600098ce1901eee2f888065df851e3b"
+checksum = "346baa261a9d599ee3b2395a63d0f0ee8886ff05b045b0493683be938601797e"
 dependencies = [
  "base64",
  "base64-simd",
@@ -267,9 +267,9 @@ dependencies = [
 
 [[package]]
 name = "duke-slides-wasm"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e80fc311ba73e1abef8bd8b4d02c1a0f722b6e49e5dc675fbbbeee6cd63131d"
+checksum = "09a5c723b72aaac2e4a7e2ddd427ac0d4e6ac2932c6d86762ab8242b0bdd8f7d"
 dependencies = [
  "duke-slides",
  "serde",

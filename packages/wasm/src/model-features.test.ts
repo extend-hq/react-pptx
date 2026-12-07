@@ -60,6 +60,28 @@ describe('presentation model features emitted by the Rust parser', () => {
     expect(shape?.shapeSvg).not.toMatch(/stroke="#/);
   });
 
+  it('reports a run highlight and gives a table without a style no fill', async () => {
+    const deck = new PptxGenJS();
+    const slide = deck.addSlide();
+    slide.addText([{ text: 'Marked', options: { highlight: 'FFFF00' } }, { text: ' plain' }], {
+      x: 0.5,
+      y: 0.5,
+      w: 8,
+      h: 1,
+    });
+    slide.addTable([[{ text: 'A' }, { text: 'B' }]], { x: 0.5, y: 2, w: 8 });
+    const document = await parseDeck((await deck.write({ outputType: 'uint8array' })) as Uint8Array);
+
+    const nodes = document.slides[0]!.nodes;
+    const shape = nodes.find((candidate): candidate is ShapeNode => candidate.type === 'shape');
+    const runs = shape?.paragraphs?.[0]?.runs;
+    expect(runs?.[0]?.highlight).toEqual({ value: '#FFFF00' });
+    expect(runs?.[1]?.highlight).toBeUndefined();
+
+    const table = nodes.find((candidate): candidate is TableNode => candidate.type === 'table');
+    expect(table?.rows[0]?.map((cell) => cell.fill)).toEqual([undefined, undefined]);
+  });
+
   it('parses transitions, timing, math, fields, merges, actions and accessibility metadata', async () => {
     const document = await parseModelFeaturesDeck();
     expect(document.warnings).toEqual([]);
