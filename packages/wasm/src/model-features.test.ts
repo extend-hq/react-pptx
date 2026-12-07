@@ -9,20 +9,26 @@ import type {
   TableNode,
 } from '@extend-ai/react-pptx-model';
 
+import PptxGenJS from 'pptxgenjs';
+
 import initialize, { parse_presentation } from '../pkg/pptx_wasm.js';
 import {
   buildModelFeaturesDeck,
   SLIDE_NUMBER_FIELD_ID,
 } from '../../../scripts/model-features-deck.mjs';
 
-async function parseModelFeaturesDeck(): Promise<PresentationDocument> {
+async function parseDeck(deck: Uint8Array): Promise<PresentationDocument> {
   const workspaceRoot = [process.cwd(), resolve(process.cwd(), '../..')].find((directory) =>
     existsSync(resolve(directory, 'packages/wasm/pkg/pptx_wasm_bg.wasm')),
   );
   if (!workspaceRoot) throw new Error('Could not locate the react-pptx workspace root.');
   const wasm = await readFile(resolve(workspaceRoot, 'packages/wasm/pkg/pptx_wasm_bg.wasm'));
   await initialize({ module_or_path: wasm });
-  return parse_presentation(buildModelFeaturesDeck()) as PresentationDocument;
+  return parse_presentation(deck) as PresentationDocument;
+}
+
+async function parseModelFeaturesDeck(): Promise<PresentationDocument> {
+  return parseDeck(buildModelFeaturesDeck());
 }
 
 function shapeNamed(document: PresentationDocument, slide: number, name: string): ShapeNode {
@@ -38,6 +44,22 @@ function flattenTiming(nodes: readonly AnimationNode[]): AnimationNode[] {
 }
 
 describe('presentation model features emitted by the Rust parser', () => {
+  it('draws no outline for a text box whose line names no fill', async () => {
+    const deck = new PptxGenJS();
+    deck.addSlide().addText('Hello', { x: 0.5, y: 0.5, w: 8, h: 3 });
+    const document = await parseDeck((await deck.write({ outputType: 'uint8array' })) as Uint8Array);
+
+    const shape = document.slides[0]!.nodes.find(
+      (candidate): candidate is ShapeNode => candidate.type === 'shape',
+    );
+    // The generated text box carries an empty line element and no style.
+    expect(shape?.sourceXml).toContain('<a:ln></a:ln>');
+    expect(shape?.sourceXml).not.toContain('<p:style>');
+    expect(shape?.line).toBeUndefined();
+    expect(shape?.shapeSvg).toBeDefined();
+    expect(shape?.shapeSvg).not.toMatch(/stroke="#/);
+  });
+
   it('parses transitions, timing, math, fields, merges, actions and accessibility metadata', async () => {
     const document = await parseModelFeaturesDeck();
     expect(document.warnings).toEqual([]);

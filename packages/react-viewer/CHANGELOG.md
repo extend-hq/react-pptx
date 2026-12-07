@@ -1,5 +1,9 @@
 # @extend-ai/react-pptx
 
+## 0.6.4
+
+- Update the bundled Rust parser to Duke Slides 0.6.2. A shape whose line names no fill, such as every text box written by PptxGenJS, no longer draws a black outline, and a placeholder line inherits each property from its layout and master.
+
 ## 0.6.3
 
 - Limit audio and video playback to embedded media and inline only local resources in slide thumbnails.

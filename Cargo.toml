@@ -10,10 +10,10 @@ crate-type = ["cdylib"]
 path = "packages/wasm/src/bridge.rs"
 
 [dependencies]
-duke-slides-wasm = "=0.6.1"
+duke-slides-wasm = "=0.6.2"
 
 [dev-dependencies]
-duke-slides = "=0.6.1"
+duke-slides = "=0.6.2"
 
 [profile.release]
 opt-level = "z"
