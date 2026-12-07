@@ -1,5 +1,14 @@
 # @extend-ai/react-pptx
 
+## 0.6.5
+
+- Update the bundled Rust parser to Duke Slides 0.6.3. A table that names no style is drawn without one, text outside a placeholder takes the presentation default text style instead of the master's other style, a shape's own list style supplies its bullets and run defaults, and runs report their highlight colour.
+- Draw run highlight colours behind the text.
+- Draw Wingdings, Wingdings 2 and Symbol bullets as their Unicode glyphs in the text font instead of the raw character.
+- Draw no bullet or number on an empty paragraph, so numbering skips blank lines as in PowerPoint.
+- Draw superscript and subscript runs at two thirds of their size when the run sets its own size.
+- Keep text readable inside horizontally flipped shapes and groups. A vertical flip turns the text upside down, as PowerPoint draws it.
+
 ## 0.6.4
 
 - Update the bundled Rust parser to Duke Slides 0.6.2. A shape whose line names no fill, such as every text box written by PptxGenJS, no longer draws a black outline, and a placeholder line inherits each property from its layout and master.
