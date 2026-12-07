@@ -147,6 +147,8 @@ export interface TextRunProperties {
   underline?: boolean;
   strike?: boolean;
   color?: ColorValue;
+  /** Highlight colour drawn behind the run. */
+  highlight?: ColorValue;
   baseline?: number;
   /** OOXML run character spacing, in points. */
   characterSpacingPt?: number;

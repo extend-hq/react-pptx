@@ -380,6 +380,75 @@ function paragraphSpacingValue(value: TextSpacingValue): string {
   return value >= 50 ? `${(value / 100) * POWERPOINT_SINGLE_LINE_HEIGHT}em` : `${value}pt`;
 }
 
+// Symbol fonts address their glyphs by byte, so a bullet such as Wingdings
+// "§" is not the section sign. Browsers without the font show the literal
+// character, so common bullets are mapped to the Unicode character that has
+// the same shape and drawn in the text font instead.
+const SYMBOL_FONT_BULLETS: Record<string, Record<number, string>> = {
+  wingdings: {
+    0x46: '\u261e',
+    0x4a: '\u263a',
+    0x6c: '\u25cf',
+    0x6d: '\u274d',
+    0x6e: '\u25a0',
+    0x6f: '\u25a1',
+    0x71: '\u2751',
+    0x72: '\u2752',
+    0x74: '\u29eb',
+    0x75: '\u25c6',
+    0x76: '\u2756',
+    0x77: '\u2b25',
+    0x9f: '\u2022',
+    0xa1: '\u25cb',
+    0xa4: '\u25c9',
+    0xa7: '\u25aa',
+    0xa8: '\u25fb',
+    0xab: '\u2605',
+    0xd8: '\u27a2',
+    0xe0: '\u2192',
+    0xe8: '\u2794',
+    0xf0: '\u21e8',
+    0xfb: '\u2717',
+    0xfc: '\u2713',
+    0xfd: '\u2612',
+    0xfe: '\u2611',
+  },
+  'wingdings 2': {
+    0x4f: '\u2717',
+    0x50: '\u2713',
+    0x51: '\u2612',
+    0x52: '\u2611',
+    0x97: '\u25cf',
+    0xa2: '\u25a0',
+    0xa3: '\u25a1',
+  },
+  'wingdings 3': {
+    0x70: '\u25b2',
+    0x71: '\u25bc',
+    0x74: '\u25c0',
+    0x75: '\u25b6',
+    0x7d: '\u25b6',
+  },
+  symbol: {
+    0xa7: '\u2663',
+    0xa8: '\u2666',
+    0xa9: '\u2665',
+    0xaa: '\u2660',
+    0xae: '\u2192',
+    0xb7: '\u2022',
+    0xde: '\u21d2',
+  },
+};
+
+/** The Unicode equivalent of a one-character bullet set in a symbol font. */
+function symbolFontBullet(value: string, fontFamily: string | undefined): string | undefined {
+  const table = fontFamily ? SYMBOL_FONT_BULLETS[fontFamily.trim().toLowerCase()] : undefined;
+  if (!table || [...value].length !== 1) return undefined;
+  const code = value.codePointAt(0)!;
+  // Symbol fonts are also addressed through the private-use range U+F000..U+F0FF.
+  return table[code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code];
+}
+
 function bulletCharacter(paragraph: TextParagraph, counters: Map<number, number>): string {
   const bullet = paragraph.bullet;
   if (!bullet) return '';
@@ -392,10 +461,18 @@ function bulletCharacter(paragraph: TextParagraph, counters: Map<number, number>
   }
   if (bullet.kind === 'picture') return '•';
   const value = bullet.value ?? '•';
-  // Wingdings/Symbol private-use bullets have no useful glyph when their
-  // original font is unavailable in a browser. Preserve ordinary Unicode
+  // Private-use bullets without a known equivalent have no useful glyph when
+  // their original font is unavailable in a browser. Preserve ordinary Unicode
   // bullets and use a stable round bullet for private-use code points.
-  return /[\uE000-\uF8FF]/u.test(value) ? '•' : value;
+  return (
+    symbolFontBullet(value, bullet.fontFamily) ??
+    (/[\uE000-\uF8FF]/u.test(value) ? '•' : value)
+  );
+}
+
+/** PowerPoint draws no bullet or number on a paragraph without text. */
+function paragraphHasText(paragraph: TextParagraph): boolean {
+  return paragraph.runs.some((run) => run.text.length > 0 || run.math !== undefined);
 }
 
 function isEastAsianLanguage(language: string): boolean {
@@ -462,6 +539,8 @@ function createMathElement(markup: string): Element | undefined {
   return clone(root, 0);
 }
 
+const SCRIPT_FONT_SCALE = 2 / 3;
+
 function createTextRunElement(
   run: TextRun,
   paragraph: TextParagraph,
@@ -501,9 +580,17 @@ function createTextRunElement(
   );
   if (decorations.length) span.style.textDecoration = decorations.join(' ');
   if (run.color) span.style.color = color(run.color) ?? '';
+  if (run.highlight) span.style.backgroundColor = color(run.highlight) ?? '';
   if (run.baseline) {
     span.style.verticalAlign = run.baseline > 0 ? 'super' : 'sub';
-    span.style.fontSize = span.style.fontSize || '0.75em';
+    // PowerPoint draws superscript and subscript text at two thirds of the
+    // run's size, whether or not the run names a size of its own.
+    span.style.fontSize =
+      run.fontSizePt !== undefined
+        ? `${run.fontSizePt * fontScale * SCRIPT_FONT_SCALE}pt`
+        : `${SCRIPT_FONT_SCALE}em`;
+    // The raised or lowered box must not push the lines of the paragraph apart.
+    span.style.lineHeight = '0';
   }
   const language = run.language ?? run.alternativeLanguage;
   if (language) span.lang = language;
@@ -676,14 +763,26 @@ function applyText(
       const surroundingRun = paragraph.runs.find((run) => run.text.length > 0) ?? paragraph.runs[0];
       const surroundingSize = surroundingRun?.fontSizePt;
       marker.dataset.rpvBullet = '';
-      marker.textContent = `${bulletCharacter(paragraph, counters)}\u00a0`;
+      // An empty paragraph keeps the marker box, which gives the blank line
+      // its height, but shows no bullet and takes no number.
+      marker.textContent = paragraphHasText(paragraph)
+        ? `${bulletCharacter(paragraph, counters)}\u00a0`
+        : '\u00a0';
       marker.style.textIndent = '0';
       if (!paragraph.rtl && paragraph.indentEmu !== undefined && paragraph.indentEmu < 0) {
         marker.style.display = 'inline-block';
         marker.style.width = `${-paragraph.indentEmu / EMU_PER_CSS_PIXEL}px`;
       }
-      const markerFont = paragraph.bullet.fontFamily ??
-        (surroundingRun ? runFontFamily(surroundingRun) : undefined);
+      const textFont = surroundingRun ? runFontFamily(surroundingRun) : undefined;
+      // A bullet mapped out of a symbol font is drawn in the text font. The
+      // symbol font would draw the mapped character and the trailing no-break
+      // space as unrelated glyphs.
+      const mappedFromSymbolFont =
+        paragraph.bullet.kind === 'character' &&
+        symbolFontBullet(paragraph.bullet.value ?? '', paragraph.bullet.fontFamily) !== undefined;
+      const markerFont = mappedFromSymbolFont
+        ? textFont
+        : (paragraph.bullet.fontFamily ?? textFont);
       if (markerFont) marker.style.fontFamily = markerFont;
       const markerColor = color(surroundingRun?.color);
       if (markerColor) marker.style.color = markerColor;
@@ -1677,6 +1776,8 @@ export class NormalizedPresentationViewer {
       height: number;
       scaleX?: number;
       scaleY?: number;
+      /** Whether the flips of the enclosing groups draw this node as a mirror image. */
+      mirrored?: boolean;
     },
     sourcePath?: string,
   ): HTMLElement {
@@ -1711,6 +1812,12 @@ export class NormalizedPresentationViewer {
     if (node.transform.flipVertical) transforms.push('scaleY(-1)');
     element.style.transform = (paintedPicture && !paintedInk) || paintedShape ? '' : transforms.join(' ');
     element.style.transformOrigin = 'center';
+    // One flip, or an odd number of them counting the enclosing groups, draws
+    // the node as a mirror image. A horizontal and a vertical flip together
+    // are a half turn.
+    const mirrored =
+      Boolean(coordinate.mirrored) !==
+      (Boolean(node.transform.flipHorizontal) !== Boolean(node.transform.flipVertical));
     if (node.hidden) element.hidden = true;
     if (!paintedPicture && node.opacity !== undefined) element.style.opacity = String(node.opacity);
     if (node.altText) element.setAttribute('aria-label', node.altText);
@@ -1820,14 +1927,22 @@ export class NormalizedPresentationViewer {
             : {}),
         });
         textBody.append(textContent);
-        if (paintedShape || node.textTransform) {
+        // PowerPoint flips the geometry of a shape and never its glyphs: text
+        // in a horizontally flipped shape or group reads normally, and a
+        // vertical flip turns it upside down. Flipping the text frame once
+        // more turns the mirror image into that reading.
+        const unmirrorText = mirrored && !node.textTransform;
+        if (paintedShape || node.textTransform || unmirrorText) {
           const textFrame = document.createElement('div');
           textFrame.style.position = growsToFitText ? 'relative' : 'absolute';
           if (!growsToFitText) textFrame.style.inset = '0';
           textFrame.style.width = '100%';
           textFrame.style.height = growsToFitText ? 'auto' : '100%';
           if (growsToFitText) textFrame.style.flex = '1 0 auto';
-          textFrame.style.transform = paintedShape ? transforms.join(' ') : '';
+          textFrame.style.transform = [
+            ...(paintedShape ? transforms : []),
+            ...(unmirrorText ? ['scaleX(-1)'] : []),
+          ].join(' ');
           textFrame.style.transformOrigin = 'center';
           textFrame.style.overflowX = node.textTransform ? 'visible' : horizontalOverflow;
           textFrame.style.overflowY = node.textTransform ? 'visible' : verticalOverflow;
@@ -1892,6 +2007,7 @@ export class NormalizedPresentationViewer {
             ...childCoordinate,
             scaleX: Number.isFinite(scaleX) && scaleX > 0 ? scaleX : (coordinate.scaleX ?? 1),
             scaleY: Number.isFinite(scaleY) && scaleY > 0 ? scaleY : (coordinate.scaleY ?? 1),
+            mirrored,
           }, sourcePath === undefined ? undefined : `${sourcePath}.${childIndex}`),
         );
     } else if (node.type === 'table') {

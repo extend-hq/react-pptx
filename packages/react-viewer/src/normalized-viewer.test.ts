@@ -1,7 +1,9 @@
 import type {
+  GroupNode,
   PresentationDocument,
   PresentationSearchResult,
   ShapeNode,
+  SlideNode,
 } from '@extend-ai/react-pptx-model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NormalizedPresentationViewer } from './normalized-viewer';
@@ -1011,6 +1013,172 @@ describe('normalized viewer safety and fidelity', () => {
     expect(revokeObjectURL).not.toHaveBeenCalled();
     second.destroy();
     expect(revokeObjectURL).toHaveBeenCalledOnce();
+  });
+
+  async function renderNodes(nodes: SlideNode[]): Promise<HTMLElement> {
+    const container = document.createElement('div');
+    const viewer = new NormalizedPresentationViewer(container, {
+      ...presentation,
+      slides: [{ id: 'slide-1', index: 0, nodes }],
+    });
+    await viewer.renderSlide(0);
+    return container;
+  }
+
+  function markers(container: HTMLElement): { text: string; font: string }[] {
+    return [...container.querySelectorAll<HTMLElement>('[data-rpv-bullet]')].map((marker) => ({
+      text: marker.textContent ?? '',
+      font: marker.style.fontFamily,
+    }));
+  }
+
+  it('draws symbol-font bullets as their Unicode equivalents in the text font', async () => {
+    const bulleted = (value: string, fontFamily: string) => ({
+      bullet: { kind: 'character' as const, value, fontFamily },
+      runs: [{ text: 'Item', fontFamily: 'Calibri' }],
+    });
+    const container = await renderNodes([
+      {
+        ...shape('bullets', ''),
+        paragraphs: [
+          bulleted('§', 'Wingdings'),
+          bulleted('¢', 'Wingdings 2'),
+          bulleted('·', 'Symbol'),
+          bulleted('', 'Wingdings'),
+          bulleted('ü', 'wingdings'),
+          bulleted('•', 'Arial'),
+          // No known equivalent: the character stays in its own font.
+          bulleted('A', 'Wingdings'),
+        ],
+      },
+    ]);
+
+    expect(markers(container)).toEqual([
+      { text: '▪ ', font: 'Calibri' },
+      { text: '■ ', font: 'Calibri' },
+      { text: '• ', font: 'Calibri' },
+      { text: '▪ ', font: 'Calibri' },
+      { text: '✓ ', font: 'Calibri' },
+      { text: '• ', font: 'Arial' },
+      { text: 'A ', font: 'Wingdings' },
+    ]);
+  });
+
+  it('draws no bullet or number on a paragraph without text', async () => {
+    const character = { kind: 'character' as const, value: '•' };
+    const number = { kind: 'number' as const };
+    const container = await renderNodes([
+      {
+        ...shape('lists', ''),
+        paragraphs: [
+          { bullet: character, runs: [{ text: 'A' }] },
+          { bullet: character, runs: [] },
+          { bullet: character, runs: [{ text: '' }] },
+          { bullet: number, runs: [{ text: 'One' }] },
+          { bullet: number, runs: [] },
+          { bullet: number, runs: [{ text: 'Two' }] },
+        ],
+      },
+    ]);
+
+    // The empty paragraphs keep a blank marker box, which holds the line open.
+    expect(markers(container).map((marker) => marker.text)).toEqual([
+      '• ',
+      ' ',
+      ' ',
+      '1. ',
+      ' ',
+      '2. ',
+    ]);
+  });
+
+  it('draws superscript and subscript runs at two thirds of their size', async () => {
+    const container = await renderNodes([
+      {
+        ...shape('scripts', ''),
+        paragraphs: [
+          {
+            runs: [
+              { text: '15', fontSizePt: 28, baseline: 30 },
+              { text: 'N', fontSizePt: 28 },
+              { text: '4', baseline: -25 },
+            ],
+          },
+        ],
+      },
+    ]);
+    const run = (text: string) =>
+      [...container.querySelectorAll<HTMLElement>('span')].find(
+        (span) => span.textContent === text,
+      )!;
+
+    expect(run('15').style.verticalAlign).toBe('super');
+    expect(run('15').style.fontSize).toMatch(/pt$/);
+    expect(Number.parseFloat(run('15').style.fontSize)).toBeCloseTo((28 * 2) / 3, 5);
+    expect(run('15').style.lineHeight).toBe('0');
+    expect(run('N').style.fontSize).toBe('28pt');
+    expect(run('4').style.verticalAlign).toBe('sub');
+    expect(run('4').style.fontSize).toMatch(/em$/);
+    expect(Number.parseFloat(run('4').style.fontSize)).toBeCloseTo(2 / 3, 5);
+  });
+
+  it('draws the highlight colour behind a run', async () => {
+    const container = await renderNodes([
+      {
+        ...shape('highlight', ''),
+        paragraphs: [
+          {
+            runs: [
+              { text: 'plain' },
+              { text: 'badge', color: { value: '#FFFFFF' }, highlight: { value: '#A9A9A9' } },
+            ],
+          },
+        ],
+      },
+    ]);
+    const run = (text: string) =>
+      [...container.querySelectorAll<HTMLElement>('span')].find(
+        (span) => span.textContent === text,
+      )!;
+    const expected = document.createElement('span');
+    expected.style.backgroundColor = '#A9A9A9';
+
+    expect(run('badge').style.backgroundColor).toBe(expected.style.backgroundColor);
+    expect(run('plain').style.backgroundColor).toBe('');
+  });
+
+  it('keeps text readable inside flipped shapes and groups', async () => {
+    const group = (id: string, flips: Partial<GroupNode['transform']>, children: SlideNode[]) =>
+      ({ id, type: 'group', transform: { ...transform, ...flips }, children }) satisfies GroupNode;
+    const container = await renderNodes([
+      group('flip-h', { flipHorizontal: true }, [shape('in-flip-h', 'A')]),
+      group('flip-v', { flipVertical: true }, [shape('in-flip-v', 'B')]),
+      group('flip-both', { flipHorizontal: true, flipVertical: true }, [shape('in-flip-both', 'C')]),
+      group('outer', { flipHorizontal: true }, [
+        group('inner', { flipHorizontal: true }, [shape('in-nested', 'D')]),
+      ]),
+      { ...shape('own-flip', 'E'), transform: { ...transform, flipHorizontal: true } },
+      shape('plain', 'F'),
+    ]);
+    const node = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-rpv-node-id="${id}"]`)!;
+    // The transform between a shape's element and its text body.
+    const textFrameTransform = (id: string) => {
+      const body = node(id).querySelector<HTMLElement>('[data-rpv-text-body]')!;
+      return body.parentElement === node(id) ? '' : body.parentElement!.style.transform;
+    };
+
+    // The group still mirrors its children's geometry.
+    expect(node('flip-h').style.transform).toBe('rotate(0deg) scaleX(-1)');
+    // One more flip of the text frame turns the mirror image back into text:
+    // readable in a horizontal flip, upside down in a vertical one.
+    expect(textFrameTransform('in-flip-h')).toBe('scaleX(-1)');
+    expect(textFrameTransform('in-flip-v')).toBe('scaleX(-1)');
+    // A half turn and a double flip are not mirror images.
+    expect(textFrameTransform('in-flip-both')).toBe('');
+    expect(textFrameTransform('in-nested')).toBe('');
+    expect(textFrameTransform('own-flip')).toBe('scaleX(-1)');
+    expect(textFrameTransform('plain')).toBe('');
   });
 });
 
