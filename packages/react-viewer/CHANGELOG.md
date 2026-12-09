@@ -1,5 +1,12 @@
 # @extend-ai/react-pptx
 
+## 0.7.0
+
+- Add a `@extend-ai/react-pptx/vanilla` entry for applications that do not use React. `createPptxViewer` mounts the viewer in an existing element on a bundled Preact renderer and returns an instance with `getController()`, `subscribe()`, `setOptions()`, `reload()` and `destroy()`.
+- Add `createPptxBlockHighlights` to the vanilla entry to draw block and word citation highlights without React.
+- Make `react` and `react-dom` optional peer dependencies. The React entry still requires them.
+- Stop passing `onPerformanceMeasurement` to the viewer's root element.
+
 ## 0.6.5
 
 - Update the bundled Rust parser to Duke Slides 0.6.3. A table that names no style is drawn without one, text outside a placeholder takes the presentation default text style instead of the master's other style, a shape's own list style supplies its bullets and run defaults, and runs report their highlight colour.
