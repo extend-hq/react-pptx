@@ -26,6 +26,8 @@ const selected = blocks.find(block => block.type === 'text');
 
 Use `await revealPptxSource(controller, root, sourceRef)` to mount and navigate to a citation's slide, then resolve or highlight it. The returned geometry reports whether the target resolved. For persistent multiple-slide overlays, use continuous mode and handle `not_mounted` until the relevant slides mount.
 
+Without React, import the same parsing, extraction and geometry functions from `@extend-ai/react-pptx/vanilla` and draw highlights with `createPptxBlockHighlights(root, { blocks })`. It takes the options of `PptxBlockHighlights`, and its `setOptions()` and `destroy()` methods change and remove the overlay. See the [vanilla API](../packages/react-viewer/README.md#block-and-word-highlights).
+
 For custom overlays, `resolvePptxSourceGeometry(root, refs)`, `resolvePptxBlockGeometries(root, blocks)` and `resolvePptxWordGeometries(root, words)` expose geometry without rendering a highlight. The latter two return maps keyed by block/word ID. `normalizedPptxBoundingBox(fragment)` converts a fragment to fractional slide coordinates.
 
 Each geometry result has `scope: 'mounted_slides'`, a status (`rendered`, `partially_rendered`, `not_mounted`, `not_visible`, `unresolved`), a fragment array and explicit issues. Fragments contain zero-based `slideIndex`, `slideWidth`, `slideHeight`, `boundingBox` and `coordinateSpace: 'slide-css-px'`. Boxes are axis-aligned and relative to the unscaled slide surface, so they remain stable when the viewer zooms. A wrapped phrase can produce several rectangles. Rotated text produces enclosing rectangles, not a claimed exact glyph polygon.

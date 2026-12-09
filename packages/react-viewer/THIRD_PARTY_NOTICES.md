@@ -27,3 +27,10 @@ The continuous-scroll mode and React thumbnail rails are windowed with
 Copyright (c) 2021-present Tanner Linsley), bundled into the published
 JavaScript so the package has no runtime dependencies beyond React. The MIT
 license text is included at `THIRD_PARTY_LICENSES/MIT.txt`.
+
+## Vanilla JavaScript renderer
+
+The `@extend-ai/react-pptx/vanilla` entry bundles [Preact](https://preactjs.com/)
+(MIT License, Copyright (c) 2015-present Jason Miller) so the viewer runs
+without React. Its license is included in the published package at
+`dist/preact-license.txt`.

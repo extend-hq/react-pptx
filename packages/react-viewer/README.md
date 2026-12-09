@@ -2,17 +2,18 @@
 
 [![npm version](https://img.shields.io/npm/v/@extend-ai/react-pptx.svg)](https://www.npmjs.com/package/@extend-ai/react-pptx)
 
-Browser-native PowerPoint viewing for React, with **experimental OpenDocument support**.
+Browser-native PowerPoint viewing for React and plain JavaScript, with **experimental OpenDocument support**.
 
 ```bash
 npm install @extend-ai/react-pptx
 ```
 
-React and React DOM are peer dependencies already present in a React application.
+For the React entry, install `react` and `react-dom` as well. They are optional peer dependencies. The [`/vanilla` entry](#vanilla-javascript) bundles Preact and does not require React.
 
 ## Main API
 
 - `ReactPptxViewer` renders URLs, `Blob`, `ArrayBuffer`, `Uint8Array`, parsed presentations, or normalized documents.
+- `createPptxViewer` from `@extend-ai/react-pptx/vanilla` mounts the same viewer from plain JavaScript.
 - `parsePresentation` performs native parsing and returns the same normalized model the viewer renders.
 - `initWasm` and `setWasmSource` support eager initialization and custom Wasm/CDN hosting.
 - `PptxViewerController` provides navigation, zoom, fit, text search, highlighting, model access,
@@ -24,6 +25,148 @@ during SSR is safe.
 
 Unknown or degraded content is surfaced through `onWarning` and `showDiagnostics` rather
 than silently removed.
+
+## Vanilla JavaScript
+
+Use `@extend-ai/react-pptx/vanilla` to mount the viewer in an existing element without React or JSX. The entry runs the same viewer component on a bundled Preact renderer and creates a `div` in the regular DOM, so application styles and focus behavior continue to apply. It needs a browser bundler such as Vite.
+
+Run `pnpm dev` from the repository root and open `/vanilla.html` on the local playground URL to try the standalone demo.
+
+### Open a presentation from a URL
+
+```html
+<div id="viewer"></div>
+<script type="module" src="/main.js"></script>
+```
+
+```js
+import { createPptxViewer } from '@extend-ai/react-pptx/vanilla';
+import '@extend-ai/react-pptx/styles.css';
+
+const viewer = createPptxViewer(document.getElementById('viewer'), {
+  source: '/deck.pptx',
+  defaultZoom: 'fit-width',
+  showThumbnails: true,
+  showToolbar: true,
+});
+```
+
+The URL must be accessible to the browser. A presentation on another origin needs appropriate CORS headers. You can also construct an instance directly:
+
+```js
+import { PptxViewer } from '@extend-ai/react-pptx/vanilla';
+
+const viewer = new PptxViewer(document.getElementById('viewer'), { source: '/deck.pptx' });
+```
+
+### Open a local presentation
+
+This example starts with an empty viewer and loads a file selected by the user:
+
+```html
+<input id="file" type="file" accept=".pptx,.ppt,.odp" />
+<div id="viewer"></div>
+<script type="module" src="/main.js"></script>
+```
+
+```js
+import { createPptxViewer } from '@extend-ai/react-pptx/vanilla';
+import '@extend-ai/react-pptx/styles.css';
+
+const viewer = createPptxViewer(document.getElementById('viewer'), {
+  emptyState: 'Choose a presentation to preview.',
+});
+
+document.getElementById('file').addEventListener('change', (event) => {
+  const file = event.currentTarget.files?.[0];
+  if (file) viewer.setOptions({ source: file });
+});
+```
+
+`source` accepts everything the React `source` prop accepts: a URL, `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, a parsed presentation, or a normalized document. Omit it or pass `null` for an empty viewer.
+
+### Read state and control the viewer
+
+Subscribe to loading, errors, navigation, and zoom updates:
+
+```js
+const unsubscribe = viewer.subscribe((controller) => {
+  if (controller.isLoading) {
+    console.log('Opening presentation');
+  } else if (controller.error) {
+    console.error(controller.error);
+  } else if (controller.hasPresentation) {
+    const slideCount = controller.getDocument().slides.length;
+    console.log(controller.getSlideIndex() + 1, slideCount, controller.getResolvedZoom());
+  }
+});
+```
+
+Read the current controller when invoking commands:
+
+```js
+const controller = viewer.getController();
+if (controller?.hasPresentation) {
+  await controller.goToSlide(4);
+  await controller.setZoom('fit-page');
+}
+```
+
+Change options or load another presentation with `setOptions`:
+
+```js
+viewer.setOptions({ mode: 'slide', showNotes: true });
+viewer.setOptions({ searchQuery: 'revenue', activeSearchResult: 0 });
+viewer.setOptions({ source: '/another-deck.pptx' });
+```
+
+A new `source` or new `parseOptions` starts a fresh viewer at `initialSlide` and `defaultZoom`. Replacing one parsed presentation with another updates the mounted viewer in place and keeps its scroll position. Other options update the existing viewer, and an explicit `undefined` clears an option.
+
+When the viewer is no longer needed, unsubscribe and release its resources:
+
+```js
+unsubscribe();
+viewer.destroy();
+```
+
+`createPptxViewer` returns an instance with these methods:
+
+- `getController()` returns the latest `PptxVanillaViewerController`, or `null` before the first render and after destruction. It has every `PptxViewerController` method, plus `isLoading`, `error`, and `hasPresentation`.
+- `subscribe(listener)` reports controller updates and immediately calls the listener when a controller is available. It returns an unsubscribe function; updates can be coalesced.
+- `setOptions(options)` merges new options into the current configuration.
+- `reload()` discards the current viewer state and loads the configured source again.
+- `destroy()` unmounts the viewer, removes its element, and releases listeners. It is safe to call more than once.
+
+`PptxVanillaViewerOptions` supports the viewer's display, virtualization, font, parsing, search, and callback options. Slide and zoom are set once through `initialSlide` and `defaultZoom`, then changed through the controller. `emptyState`, `loadingState`, `errorState`, and `renderThumbnail` accept text or DOM nodes, and `style`, `toolbarStyle`, and `viewportStyle` take plain objects with camelCase keys. React hooks and the `PptxBlockHighlights` components belong to the React entry.
+
+The vanilla entry also exports `parsePresentation`, `createPptxThumbnailRenderer`, `extractPresentationBlocks`, `flattenPresentationBlocks`, the citation geometry resolvers, `setWasmSource`, `initWasm`, and the model types. The same WASM, worker, and font files need to be served as in the React integration.
+
+### Block and word highlights
+
+`createPptxBlockHighlights(root, options)` draws [citation highlights](#block-and-word-citations) without React. `root` is the element that encloses one viewer.
+
+```js
+import {
+  createPptxBlockHighlights,
+  createPptxViewer,
+  extractPresentationBlocks,
+  flattenPresentationBlocks,
+  parsePresentation,
+} from '@extend-ai/react-pptx/vanilla';
+
+const root = document.getElementById('viewer');
+const parsed = await parsePresentation(file);
+const viewer = createPptxViewer(root, { source: parsed });
+
+const structured = await extractPresentationBlocks(parsed.document, { includeWords: true });
+const blocks = flattenPresentationBlocks(structured.blocks).filter((block) => block.type === 'text');
+const highlights = createPptxBlockHighlights(root, { blocks, color: '#2563eb' });
+
+highlights.setOptions({ block: blocks[0] });
+highlights.destroy();
+```
+
+It accepts `block`, `blocks`, `color`, `colorForBlock`, `onGeometry`, and `onGeometries`, the same options as the `PptxBlockHighlights` component. Words are accepted wherever blocks are. Call `setOptions` to change the targets and `destroy()` before destroying the viewer.
 
 ## Responsive zoom
 
@@ -130,6 +273,9 @@ Configured strings, URLs, request URLs, bytes, and `WebAssembly.Module` values a
 the parser worker. A `Response` is supported on the main thread because it cannot be forwarded
 reliably to a worker. `initWasm()` optionally accepts the same source when eager initialization
 is useful.
+
+Vanilla applications import `setWasmSource` and `initWasm` from `@extend-ai/react-pptx/vanilla`.
+The React and vanilla entries share the same WASM configuration.
 
 ## Examples
 

@@ -9,6 +9,14 @@ export default defineConfig({
   resolve: {
     alias: [{ find: /^@\//, replacement: srcDir }],
   },
+  build: {
+    rollupOptions: {
+      input: {
+        main: decodeURIComponent(new URL('./index.html', import.meta.url).pathname),
+        vanilla: decodeURIComponent(new URL('./vanilla.html', import.meta.url).pathname),
+      },
+    },
+  },
   server: {
     port: 4173,
   },

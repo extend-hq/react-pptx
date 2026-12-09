@@ -70,7 +70,7 @@ const observeThumbnailFilmstripRect: NonNullable<
 const clampSlide = (index: number, count: number): number =>
   Math.max(0, Math.min(Math.max(0, count - 1), Math.floor(index)));
 
-function viewerShellStyle(height: number | string | undefined): CSSProperties {
+export function viewerShellStyle(height: number | string | undefined): CSSProperties {
   return {
     '--rpv-height': typeof height === 'number' ? `${height}px` : (height ?? 'min(76vh, 780px)'),
   } as CSSProperties;
@@ -300,6 +300,7 @@ export const ReactPptxViewer = forwardRef<PptxViewerController, ReactPptxViewerP
       onZoomChange: _onZoomChange,
       onSlideRendered: _onSlideRendered,
       onSlideUnmounted: _onSlideUnmounted,
+      onPerformanceMeasurement: _onPerformanceMeasurement,
       onSearchResults,
       onThumbnailRendered,
       onViewportReady,

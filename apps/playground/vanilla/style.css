@@ -1,0 +1,87 @@
+/* Mirrors the tokens in src/index.css so the vanilla page matches the React playground. */
+:root {
+  --brand: #c43e1c;
+  --chrome: #f3f3f3;
+  --canvas: #e9e9e9;
+  --background: #ffffff;
+  --foreground: #262626;
+  --muted-foreground: #686868;
+  --hover: rgb(0 0 0 / 5%);
+  --border: rgb(0 0 0 / 10%);
+  color-scheme: light;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 13px;
+  color: var(--foreground);
+  background: var(--chrome);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: #f0764f;
+    --chrome: #0a0a0a;
+    --canvas: #131313;
+    --background: #161616;
+    --foreground: #f5f5f5;
+    --muted-foreground: #8a8a8a;
+    --hover: rgb(255 255 255 / 6%);
+    --border: rgb(255 255 255 / 10%);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; min-width: 320px; }
+button, input, select { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.spacer { flex: 1 1 auto; }
+
+.app { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+
+.titlebar,
+.toolbar,
+.statusbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; min-width: 0; }
+.titlebar { border-bottom: 1px solid var(--border); }
+.toolbar { flex-wrap: wrap; row-gap: 6px; background: var(--background); border-bottom: 1px solid var(--border); }
+.statusbar { border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px; }
+.statusbar code { font-size: 11px; }
+
+.app-icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--brand); color: #fff; font-weight: 700; }
+.doc-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-subtitle { color: var(--muted-foreground); white-space: nowrap; }
+
+.group { display: flex; align-items: center; gap: 4px; padding-right: 10px; border-right: 1px solid var(--border); }
+.group:last-child { border-right: 0; padding-right: 0; }
+.group.grow { flex: 1 1 180px; min-width: 0; }
+
+.control { height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); text-decoration: none; display: inline-flex; align-items: center; cursor: pointer; }
+.control:hover:not(:disabled) { background: var(--hover); }
+.control:disabled { opacity: 0.45; cursor: default; }
+.control[aria-pressed='true'] { border-color: var(--brand); color: var(--brand); }
+.control:focus-visible, .toggle input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.search { flex: 1 1 auto; min-width: 0; cursor: text; }
+.readout { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.toggle { display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; white-space: nowrap; cursor: pointer; }
+
+/* The viewer fills the remaining height; its own scroll surface handles overflow. */
+.workspace { flex: 1 1 auto; min-height: 0; background: var(--canvas); }
+.workspace .rpv-root {
+  --rpv-ink: var(--foreground);
+  --rpv-paper: var(--background);
+  --rpv-panel: var(--canvas);
+  --rpv-rule: var(--border);
+  --rpv-accent: var(--brand);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border: 0;
+}
+.workspace .rpv-workspace { flex: 1 1 auto; min-height: 0; max-height: none; }
+.workspace .rpv-stage,
+.workspace .rpv-status { background: var(--canvas); }
+.workspace .rpv-notes { max-height: 30%; overflow: auto; }
+
+.empty { display: grid; justify-items: center; gap: 10px; color: var(--muted-foreground); }
+.empty strong { color: var(--foreground); font-size: 15px; }

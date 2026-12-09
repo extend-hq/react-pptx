@@ -83,7 +83,11 @@ try {
     'dist/index.js',
     'dist/index.d.ts',
     'dist/index.css',
+    'dist/vanilla.js',
+    'dist/vanilla.d.ts',
+    'dist/internal.js',
     'dist/native-parser-worker.js',
+    'dist/preact-license.txt',
     'dist/pptx_wasm_bg.wasm',
     'README.md',
     'CHANGELOG.md',
@@ -225,6 +229,75 @@ try {
       stdio: 'inherit',
     });
   }
+
+  // The vanilla entry must work, and typecheck, without React installed.
+  for (const file of ['vanilla.js', 'vanilla.d.ts']) {
+    const source = readFileSync(join(packedDirectory, 'dist', file), 'utf8');
+    if (/\b(?:from\s*|import\s*\(\s*)["']react(?:-dom)?(?:\/[^"']*)?["']/.test(source)) {
+      throw new Error(`dist/${file} must not import React`);
+    }
+  }
+  if (
+    !manifest.peerDependenciesMeta?.react?.optional ||
+    !manifest.peerDependenciesMeta?.['react-dom']?.optional
+  ) {
+    throw new Error('react and react-dom must be optional peer dependencies');
+  }
+  const vanillaConsumerDirectory = join(temporaryDirectory, 'consumer-vanilla');
+  mkdirSync(vanillaConsumerDirectory);
+  writeFileSync(
+    join(vanillaConsumerDirectory, 'package.json'),
+    JSON.stringify(
+      {
+        private: true,
+        type: 'module',
+        dependencies: { [manifest.name]: `file:${tarball}` },
+        devDependencies: { typescript: '5.8.3' },
+      },
+      null,
+      2,
+    ),
+  );
+  writeFileSync(
+    join(vanillaConsumerDirectory, 'consumer.ts'),
+    `import { createPptxViewer, parsePresentation, type PptxVanillaViewerController } from '${manifest.name}/vanilla';\nimport '${manifest.name}/styles.css';\n\nvoid parsePresentation;\nconst viewer = createPptxViewer(document.body, { source: new Uint8Array(), showToolbar: true });\nviewer.subscribe((controller: PptxVanillaViewerController) => void controller.isLoading);\nviewer.setOptions({ source: undefined });\nviewer.destroy();\n`,
+  );
+  writeFileSync(
+    join(vanillaConsumerDirectory, 'tsconfig.json'),
+    JSON.stringify(
+      {
+        compilerOptions: {
+          lib: ['DOM', 'ES2022'],
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          noEmit: true,
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          target: 'ES2022',
+        },
+        include: ['consumer.ts'],
+      },
+      null,
+      2,
+    ),
+  );
+  execFileSync(
+    'npm',
+    ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false'],
+    { cwd: vanillaConsumerDirectory, stdio: 'inherit' },
+  );
+  if (existsSync(join(vanillaConsumerDirectory, 'node_modules/react'))) {
+    throw new Error('The vanilla consumer unexpectedly installed React');
+  }
+  execFileSync(
+    'node',
+    ['--input-type=module', '--eval', `await import('${manifest.name}/vanilla')`],
+    { cwd: vanillaConsumerDirectory, stdio: 'inherit' },
+  );
+  execFileSync('npx', ['tsc', '--project', 'tsconfig.json'], {
+    cwd: vanillaConsumerDirectory,
+    stdio: 'inherit',
+  });
 
   const requestedOutput = process.env.REACT_PPTX_PACK_OUTPUT;
   if (requestedOutput) {

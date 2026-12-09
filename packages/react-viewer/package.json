@@ -1,7 +1,7 @@
 {
   "name": "@extend-ai/react-pptx",
   "version": "0.6.5",
-  "description": "Browser-native, virtualized React viewer for PowerPoint (PPTX, PPT) and OpenDocument (ODP, ODG) presentations",
+  "description": "Browser-native, virtualized JavaScript and React viewers for PowerPoint (PPTX, PPT) and OpenDocument (ODP, ODG) presentations",
   "type": "module",
   "sideEffects": [
     "**/*.css"
@@ -13,6 +13,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./vanilla": {
+      "types": "./dist/vanilla.d.ts",
+      "import": "./dist/vanilla.js"
     },
     "./pptx_wasm_bg.wasm": "./dist/pptx_wasm_bg.wasm",
     "./styles.css": "./dist/index.css",
@@ -26,7 +30,7 @@
     "THIRD_PARTY_LICENSES"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "rm -rf dist && tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --root ../.. packages/react-viewer/src"
   },
@@ -34,12 +38,21 @@
     "react": ">=18.2 <20",
     "react-dom": ">=18.2 <20"
   },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@extend-ai/office-fonts": "https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz",
     "@tanstack/react-virtual": "^3.13.12",
     "@tanstack/virtual-core": "^3.13.12",
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.5",
+    "preact": "^10.29.8",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tsup": "^8.5.0",

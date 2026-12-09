@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3f3f3" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23c43e1c'/%3E%3Cpath d='M11 8h6.5a5.5 5.5 0 010 11H15v5h-4zm4 3.5v4h2.3a2 2 0 000-4z' fill='%23fff'/%3E%3C/svg%3E" />
+    <meta name="description" content="Explore the PPTX viewer with its JavaScript API, without React." />
+    <link rel="stylesheet" href="/vanilla/style.css" />
+    <title>Vanilla PPTX Playground</title>
+  </head>
+  <body>
+    <div class="app">
+      <input id="file-input" type="file" accept=".pptx,.ppt,.pps,.ppsx,.pot,.potx,.pptm,.odp,.odg" hidden />
+
+      <header class="titlebar">
+        <span class="app-icon" aria-hidden="true">P</span>
+        <span class="doc-name" id="file-name">No presentation</span>
+        <span class="app-subtitle">Vanilla PPTX Playground</span>
+        <span class="spacer"></span>
+        <label class="sr-only" for="sample">Sample presentation</label>
+        <select class="control" id="sample">
+          <option value="">Samples…</option>
+          <option value="/samples/generative-ai.pptx">Generative AI</option>
+          <option value="/viewer-smoke.pptx">Viewer smoke test</option>
+          <option value="/charts-showcase.pptx">Charts showcase</option>
+        </select>
+        <button class="control" id="open-file" type="button">Open…</button>
+        <button class="control" id="close-file" type="button" disabled>Close</button>
+        <a class="control" href="/">React</a>
+      </header>
+
+      <div class="toolbar" role="toolbar" aria-label="Viewer controls">
+        <div class="group">
+          <button class="control" id="previous" type="button" aria-label="Previous slide" data-needs-deck disabled>←</button>
+          <span class="readout" id="slide-count">– / –</span>
+          <button class="control" id="next" type="button" aria-label="Next slide" data-needs-deck disabled>→</button>
+        </div>
+        <div class="group">
+          <button class="control" id="zoom-out" type="button" aria-label="Zoom out" data-needs-deck disabled>−</button>
+          <span class="readout" id="zoom-value">–</span>
+          <button class="control" id="zoom-in" type="button" aria-label="Zoom in" data-needs-deck disabled>+</button>
+          <button class="control" id="zoom-fit" type="button" aria-pressed="true" data-needs-deck disabled>Fit</button>
+        </div>
+        <div class="group">
+          <label class="toggle"><input id="single-slide" type="checkbox" />Single slide</label>
+          <label class="toggle"><input id="thumbnails" type="checkbox" />Thumbnails</label>
+          <label class="toggle"><input id="notes" type="checkbox" />Notes</label>
+          <label class="toggle"><input id="highlights" type="checkbox" data-needs-deck disabled />Highlight text</label>
+        </div>
+        <div class="group grow">
+          <label class="sr-only" for="search">Search slide text</label>
+          <input class="control search" id="search" type="search" placeholder="Search slide text" data-needs-deck disabled />
+          <span class="readout" id="search-count"></span>
+        </div>
+      </div>
+
+      <main class="workspace" id="viewer"></main>
+
+      <footer class="statusbar">
+        <span id="status" role="status">Starting</span>
+        <span class="spacer"></span>
+        <span>Imported from <code>@extend-ai/react-pptx/vanilla</code></span>
+      </footer>
+    </div>
+    <script type="module" src="/vanilla/main.js"></script>
+  </body>
+</html>

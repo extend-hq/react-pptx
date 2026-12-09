@@ -4,7 +4,7 @@
 [![Monthly npm downloads](https://img.shields.io/npm/dm/@extend-ai/react-pptx.svg)](https://www.npmjs.com/package/@extend-ai/react-pptx)
 [![CI](https://github.com/extend-hq/react-pptx/actions/workflows/ci.yml/badge.svg)](https://github.com/extend-hq/react-pptx/actions/workflows/ci.yml)
 
-Browser-native React viewer for `.pptx` and legacy `.ppt`, with **experimental OpenDocument support** for presentations and drawings (`.odp`, `.odg`), using a Rust/WASM parser, a normalized presentation model and virtualized HTML/SVG rendering.
+Browser-native JavaScript and React viewers for `.pptx` and legacy `.ppt`, with **experimental OpenDocument support** for presentations and drawings (`.odp`, `.odg`), using a Rust/WASM parser, a normalized presentation model and virtualized HTML/SVG rendering.
 
 ## Quick start
 
@@ -12,7 +12,7 @@ Browser-native React viewer for `.pptx` and legacy `.ppt`, with **experimental O
 npm install @extend-ai/react-pptx
 ```
 
-React and React DOM are peer dependencies.
+The React entry needs `react` and `react-dom`; the `/vanilla` entry bundles Preact and needs neither.
 
 ```tsx
 import { ReactPptxViewer } from "@extend-ai/react-pptx";
@@ -23,7 +23,9 @@ export function Deck({ file }: { file: File }) {
 }
 ```
 
-`source` also accepts URLs, buffers and parsed presentations. `parsePresentation`, `PptxViewerController` and `createPptxThumbnailRenderer` support custom integrations. WASM loads lazily; set a custom source before parsing with `setWasmSource`. See the [package API](packages/react-viewer/README.md).
+`source` also accepts URLs, buffers and parsed presentations. `parsePresentation`, `PptxViewerController` and `createPptxThumbnailRenderer` support custom integrations. WASM loads lazily; set a custom source before parsing with `setWasmSource`. Vanilla apps use `createPptxViewer` from `@extend-ai/react-pptx/vanilla` and call `destroy()` on teardown.
+
+[Full API](packages/react-viewer/README.md) · [Vanilla API](packages/react-viewer/README.md#vanilla-javascript)
 
 ## Development
 
@@ -39,13 +41,13 @@ pnpm exec playwright install chromium
 pnpm test:visual --project=chromium
 ```
 
-`pnpm dev` rebuilds WASM, the model and the viewer before starting the playground at [localhost:4173](http://localhost:4173). Restart it after changing the Rust dependency.
+`pnpm dev` rebuilds WASM, the model and the viewer before starting the playground at [localhost:4173](http://localhost:4173). Restart it after changing the Rust dependency. The React-free demo of the `/vanilla` entry is at `/vanilla.html`.
 
 The [playground](https://react-pptx-alpha.vercel.app/) opens PPTX files in edit mode. Click slide text or table cells to edit directly, drag an object’s border to move it, or use its eight handles to resize it. Double-click selects a word; Escape finishes text editing and keeps the object selected. Arrow keys move selected objects, and Tab cycles through them. Changes save when you leave a text box without reloading the slide. Undo/redo and Download preserve edits in the original PPTX package. The **Read only** switch disables editing; legacy PPT files and inherited layout/master objects remain read only. This editor is implemented in the playground; the published viewer API remains a viewer. The default presentation is a licensed excerpt with [source and adaptation credits](apps/playground/public/samples/ATTRIBUTION.txt).
 
 | Work | Start here |
 | --- | --- |
-| Public viewer, controller and hooks | [packages/react-viewer](packages/react-viewer) |
+| Public viewer, controller, hooks and vanilla entry | [packages/react-viewer](packages/react-viewer) |
 | Presentation model | [packages/presentation-model](packages/presentation-model) |
 | Rust/WASM adapter and browser loader | [packages/wasm](packages/wasm) |
 | Playground and validation | [apps/playground](apps/playground), [tests](tests), [fidelity harness](docs/fidelity-harness.md) |
