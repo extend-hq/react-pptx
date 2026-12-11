@@ -1,3 +1,4 @@
+import { addComment } from './comments';
 import { DeckXml } from './deck-xml';
 import { picture, hyperlink } from './pictures-links';
 import { table } from './tables';
@@ -8,6 +9,8 @@ import { transition, animations } from './timing';
 export function editNative(d: DeckXml) {
   const op = d.patch.native;
   switch (op.op) {
+    case 'addComment':
+      return addComment(d, op);
     case 'addImage':
     case 'replaceImage':
     case 'cropImage':

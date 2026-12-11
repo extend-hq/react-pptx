@@ -11,6 +11,7 @@ import {
   refusal,
   type PptxOp,
   type PptxTextStyle,
+  type PptxNewParagraph,
   type PptxParagraphStyle,
   type PlannedEdit,
 } from './ops';
@@ -32,7 +33,9 @@ export type ObjectEdit = {
 
 interface TextAction {
   remove?: boolean;
-  insert?: { lines: string[]; position: 'before' | 'after' };
+  split?: number;
+  join?: string;
+  insert?: { lines: PptxNewParagraph[]; position: 'before' | 'after' };
   textStyle?: PptxTextStyle;
   paragraphStyle?: PptxParagraphStyle;
   range?: { start: number; end: number };
@@ -66,7 +69,7 @@ function drawingElement(parent: Element, name: string) {
   return parent.ownerDocument!.createElementNS(DRAWING, `a:${name}`);
 }
 
-function replaceParagraphText(paragraph: Element, text: string) {
+function replaceParagraphText(paragraph: Element, text: string, trim?: 'start' | 'end') {
   const runs = Array.from(paragraph.children).filter(
     (element) =>
       element.namespaceURI === DRAWING && ['r', 'br', 'fld'].includes(element.localName ?? ''),
@@ -76,10 +79,21 @@ function replaceParagraphText(paragraph: Element, text: string) {
   const original = runs.map(textOf).join('');
   if (original === text) return;
   let start = 0;
-  while (start < original.length && start < text.length && original[start] === text[start]) start++;
+  while (
+    trim !== 'start' &&
+    start < original.length &&
+    start < text.length &&
+    original[start] === text[start]
+  )
+    start++;
   let end = original.length;
   let replacementEnd = text.length;
-  while (end > start && replacementEnd > start && original[end - 1] === text[replacementEnd - 1]) {
+  while (
+    trim !== 'end' &&
+    end > start &&
+    replacementEnd > start &&
+    original[end - 1] === text[replacementEnd - 1]
+  ) {
     end--;
     replacementEnd--;
   }
@@ -305,7 +319,29 @@ function patchObject(xml: Document, edit: ObjectPatch) {
         }
       }
       const action = edit.paragraph;
-      if (action.remove) {
+      if (action.split !== undefined) {
+        const right = paragraph.cloneNode(true) as Element;
+        const source = action.expectedText!;
+        replaceParagraphText(paragraph, source.slice(0, action.split), 'end');
+        replaceParagraphText(right, source.slice(action.split), 'start');
+        body.insertBefore(right, paragraph.nextSibling);
+      } else if (action.join !== undefined) {
+        const next = paragraphs[action.index + 1];
+        if (
+          !next ||
+          Array.from(next.children).some(
+            (c) => !['pPr', 'r', 'br', 'endParaRPr'].includes(c.localName!),
+          )
+        )
+          throw new Error('The next paragraph is protected.');
+        const end = child(paragraph, DRAWING, 'endParaRPr');
+        if (end) paragraph.removeChild(end);
+        const separator = drawingElement(body, 'p');
+        replaceParagraphText(separator, action.join);
+        for (const item of [...Array.from(separator.children), ...Array.from(next.children)])
+          if (item.localName !== 'pPr') paragraph.appendChild(item);
+        body.removeChild(next);
+      } else if (action.remove) {
         if (paragraphs.length === 1)
           throw new Error('Keep one paragraph in a text body. Clear its text instead.');
         body.removeChild(paragraph);
@@ -315,7 +351,8 @@ function patchObject(xml: Document, edit: ObjectPatch) {
           const added = drawingElement(body, 'p');
           const props = child(paragraph, DRAWING, 'pPr');
           if (props) added.appendChild(props.cloneNode(true));
-          replaceParagraphText(added, line);
+          replaceParagraphText(added, line.text);
+          if (line.align) formatParagraph(added, { align: line.align });
           body.insertBefore(added, anchor);
         }
       } else if (action.textStyle) formatText(paragraph, action.textStyle, action.range);

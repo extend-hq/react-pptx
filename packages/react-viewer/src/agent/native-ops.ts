@@ -64,6 +64,7 @@ export interface PptxAnimation {
   delayMs?: number;
 }
 interface Inputs {
+  author: string;
   slide: number;
   block: string;
   blocks: string[];
@@ -113,6 +114,7 @@ interface Inputs {
   occurrence: number;
 }
 const fields: Record<keyof Inputs, JsonSchema> = {
+  author: string,
   slide: integer,
   block: string,
   blocks: strings,
@@ -182,7 +184,8 @@ function spec<const R extends (keyof Inputs)[], const O extends (keyof Inputs)[]
 ) {
   return { required, optional, description };
 }
-const defs = {
+export const nativeSpecs = {
+  addComment: spec(['block', 'text'], ['find', 'occurrence', 'author'], 'Add comment'),
   addImage: spec(['slide', 'bounds'], ['data', 'sourceBlock', 'altText', 'crop'], 'Add image'),
   replaceImage: spec(['block'], ['data', 'sourceBlock', 'altText', 'crop'], 'Replace image'),
   cropImage: spec(['block', 'crop'], [], 'Crop image'),
@@ -238,16 +241,17 @@ const defs = {
     'Edit hyperlink',
   ),
 };
-type Def = typeof defs;
+type Def = typeof nativeSpecs;
 export type PptxNativeOp = {
   [K in keyof Def]: { op: K } & Pick<Inputs, Def[K]['required'][number]> &
     Partial<Pick<Inputs, Def[K]['optional'][number]>>;
 }[keyof Def];
-export const nativeNames = Object.keys(defs) as (keyof Def)[];
+export const nativeNames = Object.keys(nativeSpecs) as (keyof Def)[];
 export const nativeFields = Object.fromEntries(
   Object.entries(fields).filter(
     ([key]) =>
       ![
+        'author',
         'slide',
         'block',
         'blocks',
@@ -261,16 +265,8 @@ export const nativeFields = Object.fromEntries(
       ].includes(key),
   ),
 );
-export const nativeHelp =
-  nativeNames
-    .map((name) => {
-      const { required, optional } = defs[name];
-      return name + '(' + [...required, ...optional.map((k) => k + '?')].join(',') + ')';
-    })
-    .join(', ') +
-  '. Use 1-based table indices, inserting before that position. Crop uses fractions. For images use data or an existing picture sourceBlock. Use two shape blocks for connector endpoints. Hyperlinks take one of url, targetSlide, remove=true. Theme, master, layout and placeholder edits affect all sharing slides. setAnimations replaces the sequence, [] clears. Send table structure and grouping operations individually.';
 export function isNative(op: { op: string }): op is PptxNativeOp {
-  return Object.hasOwn(defs, op.op);
+  return Object.hasOwn(nativeSpecs, op.op);
 }
 export type NativePatch = {
   native: PptxNativeOp;
@@ -285,7 +281,7 @@ export function planNative(
   batchSize: number,
   removed: Set<string>,
 ): PlannedEdit {
-  const { required, optional, description } = defs[op.op];
+  const { required, optional, description } = nativeSpecs[op.op];
   const schema = obj(
     { op: string, ...Object.fromEntries([...required, ...optional].map((k) => [k, fields[k]])) },
     required,
@@ -311,10 +307,11 @@ export function planNative(
   for (const id of targets) {
     const t = entries.get(id);
     if (
-      !t?.node ||
+      !t ||
+      (!t.node && !(op.op === 'addComment' && t.block.kind === 'slide')) ||
       t.block.slide !== number ||
       [...removed].some((key) => id === key || id.startsWith(key + '/')) ||
-      (t.paragraph && op.op !== 'setHyperlink')
+      (t.paragraph && op.op !== 'setHyperlink' && op.op !== 'addComment')
     )
       throw new Error('Choose objects on the same slide.');
     if (!t.block.editable) throw new Error('This target is read only.');

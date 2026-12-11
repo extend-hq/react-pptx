@@ -54,11 +54,13 @@ export interface PptxAgent extends PptxTools {
 
 function createStream(
   session: PptxToolSession,
-  { signal, onStreamText, animateWords = true }: PptxAgentOptions,
+  { signal, onStreamText, animateWords = true, operations }: PptxAgentOptions,
+  observed: () => number,
   calls: Map<string, Promise<AgentToolResult>>,
   close: () => void,
 ): PptxAgentStream & { finishInput(id: string): Promise<void> } {
   const inputs = new Map<string, string>();
+  const allowed = operations ? new Set(operations) : undefined;
   const listeners = new Set<() => void>();
   let writing: LiveEditWriting[] = [];
   let preview: PresentationDocument | undefined;
@@ -75,7 +77,7 @@ function createStream(
     const next: LiveEditWriting[] = [];
     if (!session.isReadOnly())
       for (const [toolCallId, raw] of inputs) {
-        const changes = previewChanges(model, session.getRevision(), raw);
+        const changes = previewChanges(model, session.getRevision(), raw, observed(), allowed);
         if (!changes.length) continue;
         if (animate) {
           const prior = writing.find((w) => w.toolCallId === toolCallId);
@@ -210,8 +212,8 @@ export function createPptxAgent(
   const calls = new Map<string, Promise<AgentToolResult>>();
   let settled = false;
   const stream =
-    options.streaming && edits === 'apply' && !session.isReadOnly()
-      ? createStream(session, options, calls, () => {
+    options.streaming && edits === 'apply' && kit.tools.some((t) => t.name === 'pptx_edit')
+      ? createStream(session, options, kit.getObservedRevision, calls, () => {
           settled = true;
           calls.clear();
         })

@@ -1,13 +1,14 @@
-import type { PptxTarget } from './read';
 import { parsePresentation } from '../parse';
 import type { PresentationDocument } from '@extend-ai/react-pptx-model';
 import { mergePackages } from './merge';
 import type { ParsedPresentation } from '../types';
 import { patchPackage, type ObjectEdit } from './package-edit';
-import { indexPptxBlocks, pptxSlideId } from './read';
+import { indexPptxBlocks, pptxSlideId, type PptxTarget } from './read';
 import { PptxProposal } from './proposal';
 import {
   planPptxOps,
+  requiresFreshModel,
+  describeResult,
   PptxEditError,
   targetParagraph,
   type PptxOp,
@@ -54,6 +55,7 @@ export function diffPptxBlocks(previous: PresentationDocument, model: Presentati
     return (
       !!(old.layoutId && layouts.has(old.layoutId)) ||
       !!(old.masterId && masters.has(old.masterId)) ||
+      JSON.stringify(old.comments) !== JSON.stringify(slide?.comments) ||
       old.timing?.sourceXml !== slide?.timing?.sourceXml ||
       old.transition?.sourceXml !== slide?.transition?.sourceXml
     );
@@ -251,11 +253,52 @@ export class PptxAgentSession {
       options.label,
     );
   }
+  private async applyOrdered(
+    ops: readonly PptxOp[],
+    options: PptxApplyOptions,
+  ): Promise<PptxApplyResult> {
+    const draft = new PptxAgentSession(this.state.bytes, this.state.parsed);
+    const changes: PptxChange[] = [],
+      refused: PptxOpError[] = [],
+      results: PptxApplyResult['results'] = [];
+    for (const [index, op] of ops.entries()) {
+      this.check(options);
+      try {
+        const step = await draft.apply([op], {
+          group: 'batch',
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+        changes.push(...step.changes);
+        results.push(...step.results.map((r) => ({ ...r, index })));
+      } catch (error) {
+        if (!(error instanceof PptxEditError)) throw error;
+        const detail = { ...error.error, index };
+        if (options.onRefusal !== 'skip') throw new PptxEditError(detail);
+        refused.push(detail);
+      }
+    }
+    if (changes.length) this.commit(draft.state, options);
+    return {
+      ok: true,
+      touched: [...new Set(results.flatMap((r) => r.blocks))],
+      revision: this.revision,
+      changes,
+      results,
+      refused,
+    };
+  }
   apply(ops: readonly PptxOp[], options: PptxApplyOptions = {}): Promise<PptxApplyResult> {
     return this.enqueue(async () => {
       this.check(options);
       if (options.onRefusal !== undefined && !['abort', 'skip'].includes(options.onRefusal))
         throw new Error('Invalid refusal mode.');
+      if (
+        Array.isArray(ops) &&
+        ops.length > 1 &&
+        ops.length <= 100 &&
+        ops.some((op) => requiresFreshModel(op?.op))
+      )
+        return this.applyOrdered(ops, options);
       const excluded = new Map<number, PptxOpError>();
       for (;;) {
         this.check(options);
@@ -302,12 +345,12 @@ export class PptxAgentSession {
           }
           this.commit({ bytes, parsed }, options);
         }
-        const results = edits.map(({ index, change }) => ({
-          index,
-          op: ops[index]!.op,
-          blocks: change?.blocks ?? (change ? [change.block] : []),
-        }));
+        const results = edits.map(({ index, change }) =>
+          describeResult(index, ops[index]!.op, change),
+        );
         return {
+          ok: true,
+          touched: [...new Set(results.flatMap((r) => r.blocks))],
           revision: this.revision,
           changes,
           results,
@@ -342,9 +385,20 @@ export class PptxAgentSession {
         throw new Error('Unknown review target.');
       this.commit({ bytes, parsed }, options);
       return {
+        ok: true,
+        touched: [block],
         revision: this.revision,
         changes: [{ operation: { op: 'extension', name }, block, label, before, after, change }],
-        results: [{ index: 0, op: 'extension', blocks: [block] }],
+        results: [
+          describeResult(0, 'extension', {
+            operation: { op: 'extension', name },
+            block,
+            label,
+            before,
+            after,
+            change,
+          }),
+        ],
         refused: [],
       };
     });
@@ -429,7 +483,13 @@ export class PptxAgentSession {
             await replay(candidate);
           }
           const next = await rebase(candidate.state, signal);
+          const diff = diffPptxBlocks(this.getModel(), next.parsed.document);
           this.commit(next, { signal, origin: 'user', ...(group ? { group } : {}) });
+          return {
+            ok: true as const,
+            revision: this.revision,
+            touched: [...diff.changed, ...diff.created, ...diff.removed],
+          };
         }),
       (signal) =>
         this.enqueue(async () => {

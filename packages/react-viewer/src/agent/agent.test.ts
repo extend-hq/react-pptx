@@ -525,7 +525,7 @@ describe('presentation editing primitives', () => {
       { op: 'replaceText', block: 'missing', find: 'a', replace: 'b' },
       box('Accepted B'),
     ];
-    const failed = await kit.callTool('pptx_edit', { revision: 0, ops });
+    const failed = await kit.callTool('pptx_edit', { revision: 0, ops, onRefusal: 'abort' });
     expect(failed.isError).toBe(true);
     expect(failed.structuredContent?.refused).toMatchObject([{ index: 1, code: 'invalid_target' }]);
     expect(session.getRevision()).toBe(0);

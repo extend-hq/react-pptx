@@ -18,14 +18,19 @@ import { streamingTextPrefix } from './stream-words';
 function previewOp(value: PartialJson): PptxOp | undefined {
   const field = (key: string) => partialField(value, key);
   const op = completeString(field('op'));
-  const block = completeString(field('block'));
+  const after = completeString(field('after')),
+    before = completeString(field('before'));
+  const block =
+    completeString(field('block')) ?? (op === 'insertParagraphs' ? (after ?? before) : undefined);
   if (op === 'insertParagraphs' && block) {
-    const position = completeString(field('position'));
+    const position =
+      completeString(field('position')) ?? (after ? 'after' : before ? 'before' : undefined);
     const list = field('paragraphs');
     if (list?.type !== 'array' || (position !== 'before' && position !== 'after')) return;
-    const paragraphs = list.items.flatMap((p) =>
-      p.type === 'string' ? [p.complete ? p.value : streamingTextPrefix(p.value)] : [],
-    );
+    const paragraphs = list.items.flatMap((item) => {
+      const p = item.type === 'object' ? partialField(item, 'text') : item;
+      return p?.type === 'string' ? [p.complete ? p.value : streamingTextPrefix(p.value)] : [];
+    });
     if (paragraphs.length) return { op, block, position, paragraphs };
     return;
   }
@@ -87,12 +92,23 @@ export function previewChanges(
   model: PresentationDocument,
   revision: number,
   raw: string,
+  observed = revision,
+  allowed?: ReadonlySet<PptxOp['op']>,
 ): PptxChange[] {
   try {
     const input = readPartialJson(raw);
-    if (completeNumber(partialField(input, 'revision')) !== revision) return [];
+    const pin = partialField(input, 'revision');
+    if ((pin && pin.type !== 'null' ? completeNumber(pin) : observed) !== revision) return [];
     const ops = partialField(input, 'ops');
     if (ops?.type !== 'array' || ops.items.length > 100) return [];
+    if (
+      allowed &&
+      ops.items.some((item) => {
+        const name = completeString(partialField(item, 'op'));
+        return name && !allowed.has(name as PptxOp['op']);
+      })
+    )
+      return [];
     const ready = ops.items.map(previewOp).filter((op): op is PptxOp => !!op);
     if (!ready.length) return [];
     const { changes } = planPptxOps(model, ready);

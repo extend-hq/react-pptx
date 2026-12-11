@@ -80,7 +80,7 @@ test('Clippy proposes a slide edit through the configured harness and shares und
         ],
       };
     } else {
-      expect(JSON.parse(responses[1].content).proposed).toBe(true);
+      expect(responses[1].content).toContain('Proposed 2 of 2 edits');
       delta = { role: 'assistant', content: 'The slide edit is ready to review.' };
     }
     calls++;
@@ -288,7 +288,6 @@ test('Clippy reviews native chart and table edits individually', async ({ page }
   await page.route('**/test-provider/v1/chat/completions', async (route) => {
     const calling = calls++ === 0;
     const input = {
-      revision: 0,
       ops: [
         {
           op: 'addChart',
@@ -299,7 +298,7 @@ test('Clippy reviews native chart and table edits individually', async ({ page }
           series: [{ name: 'Enrollment', values: [10, 15] }],
         },
         {
-          op: 'addTable',
+          op: 'insertTable',
           slide: 1,
           bounds,
           rows: [

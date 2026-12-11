@@ -1,11 +1,15 @@
+import { requiresFreshModel } from './ops';
 import { mergePackages } from './merge';
 import type { PptxApplyOptions, PptxAgentSession, PptxPackageTransform } from './session';
 import type { PptxChange, PptxOp } from './ops';
 import { pptxSlideId } from './read';
 
+export type PptxProposalEdit = Omit<PptxChange, 'operation'> & {
+  operation: PptxOp | { op: 'extension'; name: string };
+};
 export interface PptxProposalSnapshot {
   status: 'open' | 'accepting' | 'accepted' | 'discarded';
-  edits: readonly PptxChange[];
+  edits: readonly PptxProposalEdit[];
   selected: readonly number[];
   acceptedIndices: readonly number[];
 }
@@ -53,7 +57,11 @@ async function replaySelection(
         changedTables.add(edit.block);
       if (op.op === 'setSlideLayout') reassigned.add(edit.block);
       if (op.op === 'addPlaceholder') addedPlaceholders.add(op.scope);
-      if (edit.operation.op === 'deleteParagraph' || edit.operation.op === 'insertParagraphs') {
+      if (
+        ['deleteParagraph', 'insertParagraphs', 'splitParagraph', 'joinParagraphs'].includes(
+          edit.operation.op,
+        )
+      ) {
         const path = edit.block.slice(0, edit.block.lastIndexOf('/p'));
         const start = Number(edit.block.slice(path.length + 2));
         shifted.set(path, Math.min(start, shifted.get(path) ?? Infinity));
@@ -91,6 +99,8 @@ async function replaySelection(
         return number;
       };
       if (op.op === 'extension') throw dependency(index);
+      if (op.op === 'joinParagraphs')
+        return { ...op, block: resolve(op.block), next: resolve(op.next) };
       if (
         reassigned.has(edit.block) &&
         ['setLayout', 'setMaster', 'setTheme', 'setPlaceholder', 'addPlaceholder'].includes(op.op)
@@ -164,8 +174,11 @@ export class PptxProposal {
 
   constructor(
     private draft: PptxAgentSession,
-    private commit: (signal: AbortSignal, replay?: Replay) => Promise<void>,
-    private refresh: (signal: AbortSignal) => Promise<void>,
+    private commit: (
+      signal: AbortSignal,
+      replay?: Replay,
+    ) => Promise<{ ok: true; revision: number; touched: string[] }>,
+    private refreshDraft: (signal: AbortSignal) => Promise<void>,
   ) {
     this.slides = draft.getModel().slides.map(pptxSlideId);
   }
@@ -185,6 +198,25 @@ export class PptxProposal {
     this.batches = [];
     this.publish(update);
     this.listeners.clear();
+  }
+  get status() {
+    return this.snapshot.status;
+  }
+  get preview() {
+    return this.draft.getModel();
+  }
+  get ops(): readonly PptxProposalEdit['operation'][] {
+    return this.snapshot.edits.map((edit) => edit.operation);
+  }
+  get touched(): readonly string[] {
+    return [...new Set(this.snapshot.edits.flatMap((edit) => edit.blocks ?? [edit.block]))];
+  }
+  add(ops: readonly PptxOp[], options: PptxApplyOptions = {}) {
+    return this.apply(ops, options);
+  }
+  async refresh() {
+    await this.rebase();
+    return { ok: true as const, preview: this.preview, touched: this.touched };
   }
   getModel() {
     return this.draft.getModel();
@@ -218,20 +250,36 @@ export class PptxProposal {
       throw new Error('The proposal is busy or closed.');
     this.pending++;
     try {
-      await this.refresh(this.controller.signal);
+      await this.refreshDraft(this.controller.signal);
       this.slides = this.getModel().slides.map(pptxSlideId);
       this.publish({});
     } finally {
       this.pending--;
     }
   }
-  private record(changes: PptxChange[], replay?: Replay) {
+  private record(changes: PptxChange[], replay?: Replay, requested?: PptxOp[]) {
     if (!changes.length) return;
-    this.batches.push({ edits: structuredClone(changes), slides: this.slides, replay });
+    if (changes.length > 1 && changes.some((c) => requiresFreshModel(c.operation.op))) {
+      const slides = this.slides.slice();
+      for (const edit of structuredClone(changes)) {
+        this.batches.push({ edits: [edit], slides: slides.slice() });
+        const op = edit.operation;
+        if (op.op === 'addSlide') slides.push(edit.block);
+        if (op.op === 'duplicateSlide') slides.splice(op.slide, 0, edit.block);
+        if (op.op === 'deleteSlide') slides.splice(op.slide - 1, 1);
+        if (op.op === 'moveSlide') slides.splice(op.to - 1, 0, slides.splice(op.slide - 1, 1)[0]!);
+      }
+    } else this.batches.push({ edits: structuredClone(changes), slides: this.slides, replay });
     this.slides = this.getModel().slides.map(pptxSlideId);
     const { edits, selected } = this.snapshot;
     this.publish({
-      edits: [...edits, ...structuredClone(changes)],
+      edits: [
+        ...edits,
+        ...structuredClone(changes).map((edit, i) => ({
+          ...edit,
+          operation: requested?.[i] ?? edit.operation,
+        })),
+      ],
       selected: [...selected, ...changes.map((_, i) => i + edits.length)],
     });
   }
@@ -274,8 +322,13 @@ export class PptxProposal {
     if (this.getStatus() !== 'open') throw new Error('This proposal is closed.');
     this.pending++;
     try {
-      const result = await this.draft.apply(structuredClone(ops), options);
-      this.record(result.changes);
+      const requested = structuredClone(ops);
+      const result = await this.draft.apply(requested, options);
+      this.record(
+        result.changes,
+        undefined,
+        result.results.filter((r) => r.blocks.length).map((r) => requested[r.index]!),
+      );
       return result;
     } finally {
       this.pending--;
@@ -290,13 +343,14 @@ export class PptxProposal {
     this.publish({ status: 'accepting' });
     const { signal } = this.controller;
     try {
-      await this.commit(
+      const result = await this.commit(
         signal,
         indices.length === this.snapshot.edits.length
           ? undefined
           : (session) => replaySelection(session, this.batches, included, signal),
       );
       this.finish({ status: 'accepted', acceptedIndices: indices, selected: indices });
+      return result;
     } catch (error) {
       if (!signal.aborted) this.publish({ status: 'open' });
       throw error;
@@ -307,4 +361,8 @@ export class PptxProposal {
     this.controller.abort();
     this.finish({ status: 'discarded', selected: [] });
   }
+}
+
+export function createPptxProposal(session: PptxAgentSession, group?: string) {
+  return session.createProposal(group);
 }

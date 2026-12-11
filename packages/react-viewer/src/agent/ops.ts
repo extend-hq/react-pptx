@@ -35,12 +35,23 @@ export interface PptxBlockTarget {
   find?: string;
   occurrence?: number;
 }
-export type PptxOp =
+export interface PptxNewParagraph {
+  text: string;
+  align?: PptxParagraphStyle['align'];
+}
+type PlannedOp =
+  | { op: 'splitParagraph'; block: string; find: string; occurrence?: number }
+  | { op: 'joinParagraphs'; block: string; next: string; text?: string }
   | PptxNativeOp
   | { op: 'setText'; block: string; text: string }
   | { op: 'replaceText'; block: string; find: string; replace: string; occurrence?: number }
   | { op: 'insertAtOffset'; block: string; offset: number; expectedText: string; text: string }
-  | { op: 'insertParagraphs'; block: string; position: 'before' | 'after'; paragraphs: string[] }
+  | {
+      op: 'insertParagraphs';
+      block: string;
+      position: 'before' | 'after';
+      paragraphs: (string | PptxNewParagraph)[];
+    }
   | { op: 'deleteParagraph'; block: string }
   | { op: 'deleteObject'; block: string }
   | ({ op: 'setTextStyle'; style: PptxTextStyle } & PptxBlockTarget)
@@ -71,8 +82,92 @@ export type PptxOp =
     }
   | { op: 'addTextBox'; slide: number; bounds: Rect; text: string; style?: PptxTextStyle };
 
+export type PptxOp =
+  | PlannedOp
+  | ({ op: 'formatText'; style: PptxTextStyle } & PptxBlockTarget)
+  | { op: 'setParagraphStyle'; block: string; align: NonNullable<PptxParagraphStyle['align']> }
+  | { op: 'insertParagraphs'; before?: string; after?: string; paragraphs: PptxNewParagraph[] }
+  | { op: 'deleteBlock'; block: string }
+  | { op: 'insertTable'; slide: number; bounds: Rect; rows: string[][] }
+  | {
+      op: 'editTable';
+      block: string;
+      action: 'insertRow' | 'deleteRow' | 'insertColumn' | 'deleteColumn';
+      index: number;
+      values?: string[];
+    };
+export type PptxOpName = PptxOp['op'];
+export const requiresFreshModel = (name: string) =>
+  [
+    'moveSlide',
+    'duplicateSlide',
+    'deleteSlide',
+    'addSlide',
+    'insertParagraphs',
+    'deleteBlock',
+    'deleteParagraph',
+    'splitParagraph',
+    'joinParagraphs',
+    'editTable',
+    'insertTableRow',
+    'insertTableColumn',
+    'deleteTableRow',
+    'deleteTableColumn',
+    'mergeTableCells',
+    'splitTableCell',
+    'groupObjects',
+    'ungroupObjects',
+  ].includes(name);
+export type PptxBlockId = string;
+
+function normalizeOp(op: PptxOp, entries: ReturnType<typeof indexPptxBlocks>): PlannedOp {
+  switch (op.op) {
+    case 'formatText':
+      return { ...op, op: 'setTextStyle' };
+    case 'setParagraphStyle':
+      return 'style' in op ? op : { op: op.op, block: op.block, style: { align: op.align } };
+    case 'deleteBlock':
+      return {
+        op: entries.get(op.block)?.paragraph ? 'deleteParagraph' : 'deleteObject',
+        block: op.block,
+      };
+    case 'insertTable':
+      return { ...op, op: 'addTable' };
+    case 'editTable': {
+      const { block, index, action, values } = op;
+      if (values !== undefined && action.startsWith('delete'))
+        throw new Error('Only insertions accept values.');
+      const extra = values === undefined ? {} : { values };
+      switch (action) {
+        case 'insertRow':
+          return { op: 'insertTableRow', block, row: index, ...extra };
+        case 'insertColumn':
+          return { op: 'insertTableColumn', block, column: index, ...extra };
+        case 'deleteRow':
+          return { op: 'deleteTableRow', block, row: index };
+        case 'deleteColumn':
+          return { op: 'deleteTableColumn', block, column: index };
+        default:
+          throw new Error('Unsupported table action.');
+      }
+    }
+    case 'insertParagraphs': {
+      if ('block' in op) return op;
+      if (!!op.before === !!op.after)
+        throw new Error('Supply either before or after to choose the text body.');
+      return {
+        op: op.op,
+        block: (op.before ?? op.after)!,
+        position: op.before ? 'before' : 'after',
+        paragraphs: op.paragraphs,
+      };
+    }
+    default:
+      return op;
+  }
+}
 export interface PptxChange {
-  operation: PptxOp | { op: 'extension'; name: string };
+  operation: PlannedOp | { op: 'extension'; name: string };
   block: string;
   blocks?: string[];
   change: 'created' | 'changed' | 'removed';
@@ -92,6 +187,7 @@ export interface PptxOpError {
     | 'stale'
     | 'unsupported';
   message: string;
+  block?: string;
 }
 export class PptxEditError extends Error {
   constructor(readonly error: PptxOpError) {
@@ -100,10 +196,29 @@ export class PptxEditError extends Error {
 }
 export interface PptxOpResult {
   index: number;
-  op: PptxChange['operation']['op'];
+  op: PptxOpName | 'extension';
   blocks: string[];
+  changed: string[];
+  created: string[];
+  removed: string[];
+}
+export function describeResult(
+  index: number,
+  op: PptxOpResult['op'],
+  change?: PptxChange,
+): PptxOpResult {
+  const blocks = change?.blocks ?? (change ? [change.block] : []);
+  const result: PptxOpResult = { index, op, blocks, changed: [], created: [], removed: [] };
+  if (!change) return result;
+  if (op === 'splitParagraph' || op === 'joinParagraphs') {
+    result.changed = [change.block];
+    result[op === 'splitParagraph' ? 'created' : 'removed'] = blocks.slice(1);
+  } else result[change.change] = blocks;
+  return result;
 }
 export interface PptxApplyResult {
+  ok: true;
+  touched: string[];
   revision: number;
   changes: PptxChange[];
   results: PptxOpResult[];
@@ -122,7 +237,15 @@ export function refusal(index: number, op: PptxOp, cause: unknown): PptxOpError 
           : /unsupported|not support|cannot|individually/i.test(message)
             ? 'unsupported'
             : 'invalid_argument';
-  return { index, op: typeof op?.op === 'string' ? op.op : 'unknown', code, message };
+  return {
+    index,
+    ...(op && typeof op === 'object' && 'block' in op && typeof op.block === 'string'
+      ? { block: op.block }
+      : {}),
+    op: typeof op?.op === 'string' ? op.op : 'unknown',
+    code,
+    message,
+  };
 }
 
 const coordKeys = ['x', 'y', 'width', 'height'] as const;
@@ -215,7 +338,7 @@ export function planPptxOps(
     if (!entry.block.editable) throw new Error('This target is read only.');
     return { ...entry, node: entry.node };
   }
-  function one(op: PptxOp, at: number): PlannedEdit {
+  function one(op: PlannedOp, at: number): PlannedEdit {
     if (!op || typeof op !== 'object' || typeof op.op !== 'string')
       throw new Error('Invalid edit.');
     if (isNative(op)) return planNative(op, model, at, ops.length, removed);
@@ -251,6 +374,8 @@ export function planPptxOps(
         'deleteSlide',
         'insertParagraphs',
         'deleteParagraph',
+        'splitParagraph',
+        'joinParagraphs',
       ].includes(op.op) &&
       ops.length !== 1
     )
@@ -452,6 +577,34 @@ export function planPptxOps(
     if (!paragraph) throw new Error('Choose a paragraph for text editing.');
     const before = texts.get(block.id) ?? block.text;
     const target = { ...paragraph, expectedText: before, text: before };
+    if (op.op === 'splitParagraph') {
+      const cut = locateQuote(before, textValue(op.find), op.occurrence).start;
+      patches.push({ node, paragraph: { ...target, split: cut } });
+      const next = block.id.replace(/\/p\d+$/, '/p' + (paragraph.index + 2));
+      return change(
+        block.id,
+        'Split paragraph · ' + label,
+        before,
+        before.slice(0, cut) + '\n' + before.slice(cut),
+        'changed',
+        [block.id, next],
+      );
+    }
+    if (op.op === 'joinParagraphs') {
+      const next = editable(op.next);
+      if (!next.paragraph || op.next !== block.id.replace(/\/p\d+$/, '/p' + (paragraph.index + 2)))
+        throw new Error('Choose the next paragraph of the same text body.');
+      const separator = textValue(op.text ?? '');
+      patches.push({ node, paragraph: { ...target, join: separator } });
+      return change(
+        block.id,
+        'Join paragraphs · ' + label,
+        before + '\n' + next.block.text,
+        before + separator + next.block.text,
+        'changed',
+        [block.id, op.next],
+      );
+    }
     if (op.op === 'insertParagraphs' || op.op === 'deleteParagraph') {
       if (op.op === 'deleteParagraph') {
         patches.push({ node, paragraph: { ...target, remove: true } });
@@ -464,7 +617,17 @@ export function planPptxOps(
         op.paragraphs.length > 100
       )
         throw new Error('Supply a position and 1 to 100 paragraphs.');
-      const lines = op.paragraphs.map(textValue);
+      const lines = op.paragraphs.map((p) => {
+        if (typeof p === 'string') return { text: textValue(p) };
+        if (
+          !p ||
+          typeof p !== 'object' ||
+          Object.keys(p).some((k) => !['text', 'align'].includes(k))
+        )
+          throw new Error('Supply paragraph text and optional alignment.');
+        if (p.align !== undefined) validateStyle({ align: p.align }, true);
+        return { ...p, text: textValue(p.text) };
+      });
       patches.push({ node, paragraph: { ...target, insert: { lines, position: op.position } } });
       const start = paragraph.index + (op.position === 'before' ? 1 : 2);
       const blocks = lines.map((_, i) => block.id.replace(/\/p\d+$/, '/p' + (start + i)));
@@ -472,7 +635,7 @@ export function planPptxOps(
         blocks[0]!,
         'Insert paragraphs ' + op.position + ' · ' + label,
         '',
-        lines.join('\n'),
+        lines.map((line) => line.text).join('\n'),
         'created',
         blocks,
       );
@@ -527,7 +690,7 @@ export function planPptxOps(
   for (const [i, op] of (ops as readonly PptxOp[]).entries()) {
     if (excluded.has(i)) continue;
     try {
-      edits.push(one(op, i));
+      edits.push(one(normalizeOp(op, index), i));
     } catch (error) {
       const reason = refusal(i, op, error);
       if (mode !== 'skip') throw new PptxEditError(reason);

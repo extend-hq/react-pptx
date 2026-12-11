@@ -336,6 +336,13 @@ export function readPptx(model: PresentationDocument, options: PptxReadOptions =
   return {
     ...(current && !outline
       ? {
+          ...(current.comments?.length
+            ? {
+                comments: current.comments
+                  .slice(0, 50)
+                  .map((c) => ({ author: c.author, text: c.text, id: c.id })),
+              }
+            : {}),
           design: {
             layouts: model.layouts
               .slice(0, 100)

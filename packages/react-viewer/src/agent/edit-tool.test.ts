@@ -1,0 +1,188 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { describe, it, expect } from 'vitest';
+import {
+  createPptxAgent,
+  openPptxSession,
+  setWasmSource,
+  readPptx,
+  runPptxEdit,
+  type PptxOpName,
+} from './index';
+const bytes = new Uint8Array(
+  readFileSync(new URL('../../../../tests/fixtures/generated/viewer-smoke.pptx', import.meta.url)),
+);
+setWasmSource(
+  new Uint8Array(readFileSync(new URL('../../../wasm/pkg/pptx_wasm_bg.wasm', import.meta.url))),
+);
+const bounds = { x: 500000, y: 600000, width: 3000000, height: 900000 };
+async function start() {
+  const session = await openPptxSession(bytes);
+  const added = await session.apply([{ op: 'addTextBox', text: 'First Second', slide: 1, bounds }]);
+  const id = added.changes[0]!.block;
+  return { session, id, block: id + '/p1', next: id + '/p2' };
+}
+describe('edit tool contract', () => {
+  it('enforces the selected operations in the schema, instructions, preview and execution', async () => {
+    const { session, block } = await start();
+    const operations: PptxOpName[] = ['formatText'];
+    const agent = createPptxAgent(session, { operations, streaming: true });
+    operations.push('setText');
+    const tool = agent.listTools().tools.find((t) => t.name === 'pptx_edit')!;
+    expect(tool.inputSchema.required).toEqual(['ops']);
+    const fields = tool.inputSchema.properties!.ops!.items!.properties!;
+    expect(Object.keys(fields).sort()).toEqual(['block', 'find', 'occurrence', 'op', 'style']);
+    expect(fields.op?.enum).toEqual(['formatText']);
+    expect(fields.style?.properties).not.toHaveProperty('bullet');
+    expect(tool.description).not.toContain('replaceText');
+    expect(agent.instructions).not.toContain('replaceText');
+    const input = { ops: [{ op: 'setText', block, text: 'Must not appear' }] };
+    agent.stream!.handle({ id: 'bad', type: 'tool-start', name: 'pptx_edit' });
+    agent.stream!.handle({ id: 'bad', type: 'tool-input', input });
+    agent.stream!.flush();
+    expect(agent.stream!.getPreview()).toBeUndefined();
+    expect((await agent.callTool('pptx_edit', input)).isError).toBe(true);
+    expect(
+      (
+        await agent.callTool('pptx_edit', {
+          ops: [{ op: 'setTextStyle', block, style: { bold: true } }],
+        })
+      ).isError,
+    ).toBe(true);
+    expect(session.getRevision()).toBe(1);
+    agent.stream!.settle();
+    const readOnly = createPptxAgent(session, { operations: [], streaming: true });
+    expect(readOnly.listTools().tools.map((t) => t.name)).toEqual(['pptx_read', 'pptx_find']);
+    expect(readOnly.stream).toBeUndefined();
+  });
+  it('supports ops alone, null optionals, mixed refusals and compact model reports', async () => {
+    const { session, block } = await start();
+    const agent = createPptxAgent(session);
+    const result = await agent.callTool('pptx_edit', {
+      revision: null,
+      ops: [
+        { op: 'replaceText', block, find: 'First', replace: 'Updated', occurrence: null },
+        { op: 'formatText', block, find: 'Second', style: { bold: true, fontFamily: null } },
+        { op: 'replaceText', block, find: 'Missing', replace: 'Ignored' },
+      ],
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      applied: true,
+      changes: 2,
+      touched: [{ block, change: 'changed' }],
+      refused: [{ index: 2, block }],
+      results: [
+        { op: 'replaceText', changed: [block] },
+        { op: 'formatText', changed: [block] },
+      ],
+    });
+    expect(result.content[0]?.text).toContain('Updated Second');
+    expect(result.content[0]?.text).toContain('Edit 3 was refused');
+    await session.apply([{ op: 'setText', block, text: 'Manual' }]);
+    const input = { ops: [{ op: 'setText', block, text: 'After read' }] };
+    expect((await agent.callTool('pptx_edit', input)).isError).toBe(true);
+    await agent.callTool('pptx_read', { slide: 1, from: null });
+    expect((await agent.callTool('pptx_edit', input)).isError).toBeFalsy();
+  });
+  it('splits and joins rich paragraphs, inserts aligned text, deletes a block and reviews the result', async () => {
+    const { session, block, next } = await start();
+    const agent = createPptxAgent(session, { edits: 'propose' });
+    const edit = async (op: Record<string, unknown>) => {
+      const result = await agent.callTool('pptx_edit', { ops: [op] });
+      expect(result.isError, result.content[0]?.text).toBeFalsy();
+      return result.structuredContent!;
+    };
+    await edit({ op: 'formatText', block, find: 'Second', style: { italic: true } });
+    expect((await edit({ op: 'splitParagraph', block, find: 'Second' })).results).toMatchObject([
+      { changed: [block], created: [next] },
+    ]);
+    await edit({ op: 'joinParagraphs', block, next, text: 'and ' });
+    await edit({
+      op: 'insertParagraphs',
+      after: block,
+      paragraphs: [{ text: 'Extra', align: 'right' }, { text: 'Remove' }],
+    });
+    await edit({ op: 'deleteBlock', block: next.slice(0, -1) + '3' });
+    await edit({ op: 'setParagraphStyle', block, align: 'center' });
+    const proposal = agent.getProposal()!;
+    expect(proposal.getEdits()).toHaveLength(6);
+    expect(proposal.ops[0]?.op).toBe('formatText');
+    expect(proposal.status).toBe('open');
+    expect(proposal.preview).toBe(proposal.getModel());
+    expect(proposal.touched).toContain(block);
+    expect(await proposal.accept()).toMatchObject({ ok: true, revision: 2 });
+    expect(proposal.status).toBe('accepted');
+    const blocks = readPptx(session.getModel()).blocks;
+    const edited = blocks.find((b) => b.id === block)!;
+    expect(edited.text).toBe('First and Second');
+    expect(edited.style?.align).toBe('center');
+    expect(edited.style?.runs.at(-1)?.italic).toBe(true);
+    expect(blocks.find((b) => b.id === next)?.style?.align).toBe('right');
+  });
+  it('uses host identity for comments and reopens them', async () => {
+    const { session, block } = await start();
+    const agent = createPptxAgent(session, { operations: ['addComment'], commentAuthor: 'Review' });
+    const result = await agent.callTool('pptx_edit', {
+      ops: [{ op: 'addComment', block, find: 'First', text: 'Check spelling', author: 'Override' }],
+    });
+    expect(result.isError, result.content[0]?.text).toBeFalsy();
+    const saved = await openPptxSession(await session.exportBytes());
+    expect(saved.getModel().slides[0]!.comments?.[0]).toMatchObject({
+      author: 'Review',
+      text: 'Check spelling',
+    });
+  });
+  it('uses one-based table actions and makes isolated edits without changing the source', async () => {
+    const source = bytes.slice();
+    const first = await runPptxEdit(source, {
+      ops: [{ op: 'insertTable', slide: 1, bounds, rows: [['Old']] }],
+    });
+    const block = readPptx(first.model, { slide: 1 }).blocks.find((b) => b.kind === 'table')!.id;
+    const second = await runPptxEdit(first.bytes, {
+      ops: [{ op: 'editTable', block, action: 'insertRow', index: 1, values: ['New'] }],
+    });
+    expect(second.result.isError).toBeFalsy();
+    expect(readPptx(second.model).blocks.find((b) => b.id === block + '/r1c1/p1')?.text).toBe(
+      'New',
+    );
+    expect(readPptx(first.model).blocks.find((b) => b.id === block + '/r1c1/p1')?.text).toBe('Old');
+    expect(Buffer.compare(bytes, source)).toBe(0);
+  });
+  it('applies ordered structural edits as one revision and pins earlier proposals across slide insertions', async () => {
+    const { session, block, next } = await start();
+    const proposal = session.createProposal();
+    await proposal.apply([
+      { op: 'insertParagraphs', before: block, paragraphs: [{ text: 'Leading' }] },
+      { op: 'formatText', block: next, style: { bold: true } },
+      { op: 'addSlide' },
+      { op: 'setSpeakerNotes', slide: 3, text: 'New notes' },
+    ]);
+    await expect(proposal.accept({ only: [1, 2, 3] })).rejects.toThrow(/depends/);
+    await expect(proposal.accept({ only: [3] })).rejects.toThrow(/depends/);
+    await proposal.accept({ only: [2, 3] });
+    expect(session.getRevision()).toBe(2);
+    expect(session.getModel().slides.at(-1)?.notes?.[0]?.text).toBe('New notes');
+    expect(await session.undo()).toBe(true);
+    expect(session.getModel().slides).toHaveLength(2);
+  });
+  it('streams ordered paragraph inputs without a revision and discards stale previews', async () => {
+    const { session, block } = await start();
+    const agent = createPptxAgent(session, { streaming: true, operations: ['insertParagraphs'] });
+    const stream = agent.stream!;
+    const input = {
+      ops: [{ op: 'insertParagraphs', after: block, paragraphs: [{ text: 'Streamed paragraph' }] }],
+    };
+    stream.handle({ type: 'tool-start', id: 'insert', name: 'pptx_edit' });
+    stream.handle({ type: 'tool-input', id: 'insert', input });
+    stream.flush();
+    expect(readPptx(stream.getPreview()!).blocks.some((b) => b.text === 'Streamed paragraph')).toBe(
+      true,
+    );
+    await session.apply([{ op: 'setText', block, text: 'Replaced manually' }]);
+    stream.flush();
+    expect(stream.getPreview()).toBeUndefined();
+    expect((await agent.callTool('pptx_edit', input)).isError).toBe(true);
+    stream.settle();
+  });
+});
