@@ -669,6 +669,14 @@ export function planPptxOps(
     let after: string;
     if (op.op === 'setText') after = textValue(op.text);
     else if (op.op === 'replaceText') {
+      if (typeof op.find !== 'string' || !op.find)
+        throw new Error(
+          'replaceText requires "find". Copy the exact existing text from the target paragraph.',
+        );
+      if (typeof op.replace !== 'string')
+        throw new Error(
+          'replaceText requires "replace". Supply the new text or an empty string to delete the match.',
+        );
       const { start, end } = locateQuote(before, textValue(op.find), op.occurrence);
       after = before.slice(0, start) + textValue(op.replace) + before.slice(end);
     } else if (op.op === 'insertAtOffset') {

@@ -72,7 +72,7 @@ const editSchema = object(
             bullet: { type: 'boolean' },
             level: integer,
           }),
-          find: string,
+          find: { ...string, description: 'Exact existing text in the target paragraph.' },
           occurrence: integer,
           slide: integer,
           to: integer,
@@ -85,7 +85,10 @@ const editSchema = object(
           ]),
           ...nativeFields,
           text: string,
-          replace: string,
+          replace: {
+            ...string,
+            description: 'New text to put in place of find. Use an empty string to delete it.',
+          },
         },
         ['op'],
       ),
@@ -142,7 +145,7 @@ function signature(name: PptxOpName): string[] {
 }
 const help: Partial<Record<PptxOpName, string>> = {
   replaceText:
-    'Quote exact text. Count repeated matches from one. Empty replace deletes the quote.',
+    'Supply block, find and replace together. Copy find exactly from the paragraph. Count repeated matches from one.',
   setText: 'Rewrite a whole paragraph or cell paragraph.',
   formatText: 'Format a quote or a whole paragraph. Set only the properties to change.',
   setParagraphStyle: 'Use align or supply style with align, bullet and level.',
@@ -170,6 +173,7 @@ const help: Partial<Record<PptxOpName, string>> = {
 export function toolContract(
   operations: readonly PptxOpName[] | undefined,
   refusal?: 'skip' | 'abort',
+  proposing = false,
 ) {
   const enabled = operationNames.filter((name) =>
     operations ? operations.includes(name) : !aliases.has(name),
@@ -202,7 +206,10 @@ export function toolContract(
       ]),
     ];
   const description = [
-    'Edit the open presentation. Send ordered ops. ' +
+    proposing
+      ? 'Propose edits for review. Only the user can apply them by accepting the proposal.'
+      : 'Edit the open presentation.',
+    'Send ordered ops. ' +
       (refusal === 'abort'
         ? 'Any refusal aborts the batch.'
         : 'Valid edits proceed independently by default. Retry only refused edits.'),

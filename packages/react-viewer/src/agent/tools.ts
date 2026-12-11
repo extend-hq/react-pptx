@@ -66,10 +66,10 @@ export type PptxToolSession = Pick<
 
 export function createPptxTools(session: PptxToolSession, options: PptxToolsOptions = {}) {
   let proposal: PptxProposal | undefined;
-  const contract = toolContract(options.operations, options.onRefusal);
+  const proposing = options.edits === 'propose';
+  const contract = toolContract(options.operations, options.onRefusal, proposing);
   const allowed = options.operations ? new Set(contract.enabled) : undefined;
   const writing = contract.enabled.length > 0 && options.edits !== 'off' && !session.isReadOnly();
-  const proposing = options.edits === 'propose';
   let observed = session.getRevision();
   const current = () => (proposal?.getStatus() === 'open' ? proposal : session);
   const tools: AgentTool[] = [];
@@ -253,10 +253,10 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
         ? 'Read the relevant slides before using pptx_edit. Copy block ids and quotes exactly. Send the edits you have ready together, with text or replace last. Read again after a stale edit. Report only successful edits. Retry only refused edits using current text.'
         : 'This presentation is read only. Describe the changes you recommend.',
       writing && contract.enabled.includes('replaceText')
-        ? 'Use replaceText for a short quote so the surrounding text keeps its formatting.'
+        ? 'For replaceText, always supply the paragraph block id, find (exact current words), and replace (new words). Keep the quote short to preserve surrounding formatting.'
         : '',
       writing && proposing
-        ? 'Describe proposals as pending until accepted. Reads include the pending edits.'
+        ? 'Call pptx_edit to create each proposal. Reads include pending edits. Tell the user what is ready for review. Never claim a proposal has been applied or saved.'
         : '',
     ]
       .filter(Boolean)

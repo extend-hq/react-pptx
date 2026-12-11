@@ -85,6 +85,24 @@ describe('edit tool contract', () => {
     await agent.callTool('pptx_read', { slide: 1, from: null });
     expect((await agent.callTool('pptx_edit', input)).isError).toBeFalsy();
   });
+  it('names missing replacement fields and distinguishes a pending draft from a saved edit', async () => {
+    const { session, block } = await start();
+    const agent = createPptxAgent(session, { edits: 'propose' });
+    const replace = (args: Record<string, string>) =>
+      agent.callTool('pptx_edit', { ops: [{ op: 'replaceText', block, ...args }] });
+    for (const key of ['find', 'replace']) {
+      const refused = await replace(key === 'find' ? { replace: 'New' } : { find: 'First' });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]?.text).toContain('requires "' + key + '"');
+      expect(refused.structuredContent).toMatchObject({ applied: false, proposed: false });
+      expect(agent.getProposal()).toBeUndefined();
+    }
+    const result = await replace({ find: 'First', replace: 'New' });
+    expect(result.structuredContent).toMatchObject({ applied: false, proposed: true });
+    expect(result.content[0]?.text).toContain('Pending user review');
+    expect(session.getRevision()).toBe(1);
+    expect(agent.getProposal()?.getEdits()).toHaveLength(1);
+  });
   it('splits and joins rich paragraphs, inserts aligned text, deletes a block and reviews the result', async () => {
     const { session, block, next } = await start();
     const agent = createPptxAgent(session, { edits: 'propose' });

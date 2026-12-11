@@ -46,7 +46,7 @@ export function editReport(
   const touched = [...net.values()];
   const metadata = {
     revision,
-    proposed,
+    proposed: proposed && changes.length > 0,
     applied: !proposed && changes.length > 0,
     changes: changes.length,
     results,
@@ -81,5 +81,12 @@ export function editReport(
       (count === 1 ? '' : 's') +
       '.'
     : 'Nothing changed.';
-  return textResult([status + ' Revision ' + revision + '.', ...lines].join('\n'), metadata);
+  if (metadata.proposed)
+    lines.push(
+      'Pending user review. The presentation is unchanged until the user accepts these edits.',
+    );
+  return textResult(
+    [status + (proposed ? ' Draft revision ' : ' Revision ') + revision + '.', ...lines].join('\n'),
+    metadata,
+  );
 }
