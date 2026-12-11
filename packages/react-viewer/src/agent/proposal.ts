@@ -1,0 +1,200 @@
+import type { PptxApplyOptions, PptxAgentSession } from './session';
+import type { PptxChange, PptxOp } from './ops';
+import { pptxSlideId } from './read';
+
+export interface PptxProposalSnapshot {
+  status: 'open' | 'accepting' | 'accepted' | 'discarded';
+  edits: readonly PptxChange[];
+  selected: readonly number[];
+  acceptedIndices: readonly number[];
+}
+
+export interface PptxProposalAcceptOptions {
+  /** Zero-based positions among the edits shown for review. */
+  only?: readonly number[];
+}
+
+type Replay = (session: PptxAgentSession) => Promise<void>;
+interface Batch {
+  edits: PptxChange[];
+  slides: string[];
+}
+
+function dependency(index: number) {
+  return new Error(
+    `Edit ${index + 1} depends on an excluded change. Include the earlier edit or exclude this one.`,
+  );
+}
+
+// Resolve positions by identity. A partial replay can allocate different ids to new objects.
+async function replaySelection(
+  session: PptxAgentSession,
+  batches: Batch[],
+  included: Set<number>,
+  signal: AbortSignal,
+) {
+  const created = new Map<string, string>();
+  let offset = 0;
+  for (const batch of batches) {
+    const slides = session.getModel().slides.map(pptxSlideId);
+    const selected = batch.edits
+      .map((edit, i) => ({ edit, index: offset + i }))
+      .filter(({ index }) => included.has(index));
+    batch.edits.forEach((edit, i) => {
+      if (edit.change === 'created' && !included.has(offset + i)) created.set(edit.block, '');
+    });
+    offset += batch.edits.length;
+    if (!selected.length) continue;
+    const ops = selected.map(({ edit, index }): PptxOp => {
+      const op = edit.operation;
+      const resolve = (id: string) => {
+        const parts = id.split('/');
+        while (parts.length) {
+          const original = parts.join('/');
+          const current = created.get(original);
+          if (current === '') throw dependency(index);
+          if (current) return current + id.slice(original.length);
+          parts.pop();
+        }
+        return id;
+      };
+      const slide = (position: number) => {
+        const number = slides.indexOf(resolve(batch.slides[position - 1]!)) + 1;
+        if (!number) throw dependency(index);
+        return number;
+      };
+      if (op.op === 'addTextBox') return { ...op, slide: slide(op.slide) };
+      if (op.op === 'addSlide')
+        return { ...op, layoutFrom: slide(op.layoutFrom ?? batch.slides.length) };
+      if (op.op === 'moveSlide') {
+        if (slide(op.slide) !== op.slide || slide(op.to) !== op.to) throw dependency(index);
+        return op;
+      }
+      return { ...op, block: resolve(op.block) };
+    });
+    const { changes } = await session.apply(ops, { signal });
+    for (const [i, { edit, index }] of selected.entries()) {
+      const actual = changes[i];
+      if (
+        !actual ||
+        actual.change !== edit.change ||
+        actual.operation.op !== edit.operation.op ||
+        (edit.change === 'changed' &&
+          (actual.before !== edit.before || actual.after !== edit.after))
+      ) {
+        throw dependency(index);
+      }
+      if (edit.change === 'created') created.set(edit.block, actual.block);
+    }
+  }
+}
+
+export class PptxProposal {
+  private controller = new AbortController();
+  private snapshot: PptxProposalSnapshot = {
+    status: 'open',
+    edits: [],
+    selected: [],
+    acceptedIndices: [],
+  };
+  private batches: Batch[] = [];
+  private slides: string[];
+  private pending = 0;
+  private listeners = new Set<() => void>();
+
+  constructor(
+    private draft: PptxAgentSession,
+    private commit: (signal: AbortSignal, replay?: Replay) => Promise<void>,
+  ) {
+    this.slides = draft.getModel().slides.map(pptxSlideId);
+  }
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  getSnapshot = () => this.snapshot;
+  private publish(update: Partial<PptxProposalSnapshot>) {
+    this.snapshot = { ...this.snapshot, ...update };
+    for (const listener of this.listeners) listener();
+  }
+  private finish(update: Partial<PptxProposalSnapshot>) {
+    this.draft.close();
+    this.batches = [];
+    this.publish(update);
+    this.listeners.clear();
+  }
+  getModel() {
+    return this.draft.getModel();
+  }
+  getRevision() {
+    return this.draft.getRevision();
+  }
+  getEdits() {
+    return this.snapshot.edits;
+  }
+  getStatus() {
+    return this.snapshot.status;
+  }
+  setSelected(index: number, selected: boolean) {
+    const current = this.snapshot;
+    if (
+      current.status !== 'open' ||
+      !Number.isInteger(index) ||
+      !current.edits[index] ||
+      current.selected.includes(index) === selected
+    )
+      return;
+    this.publish({
+      selected: selected
+        ? [...current.selected, index].sort((a, b) => a - b)
+        : current.selected.filter((i) => i !== index),
+    });
+  }
+  async apply(ops: readonly PptxOp[], options: PptxApplyOptions = {}) {
+    if (this.getStatus() !== 'open') throw new Error('This proposal is closed.');
+    this.pending++;
+    try {
+      const result = await this.draft.apply(structuredClone(ops), options);
+      if (result.changes.length) {
+        this.batches.push({ edits: structuredClone(result.changes), slides: this.slides });
+        this.slides = this.getModel().slides.map(pptxSlideId);
+        const { edits, selected } = this.snapshot;
+        this.publish({
+          edits: [...edits, ...structuredClone(result.changes)],
+          selected: [...selected, ...result.changes.map((_, i) => i + edits.length)],
+        });
+      }
+      return result;
+    } finally {
+      this.pending--;
+    }
+  }
+  async accept({ only = this.snapshot.selected }: PptxProposalAcceptOptions = {}) {
+    if (this.getStatus() !== 'open' || !only.length || this.pending)
+      throw new Error('No ready edits to accept.');
+    const included = new Set(only);
+    const indices = this.snapshot.edits.map((_, i) => i).filter((i) => included.has(i));
+    if (indices.length !== only.length) throw new Error('Invalid edit selection.');
+    this.publish({ status: 'accepting' });
+    const { signal } = this.controller;
+    try {
+      await this.commit(
+        signal,
+        indices.length === this.snapshot.edits.length
+          ? undefined
+          : (session) => replaySelection(session, this.batches, included, signal),
+      );
+      this.finish({ status: 'accepted', acceptedIndices: indices, selected: indices });
+    } catch (error) {
+      if (!signal.aborted) this.publish({ status: 'open' });
+      throw error;
+    }
+  }
+  discard() {
+    if (this.getStatus() === 'accepted' || this.getStatus() === 'discarded') return;
+    this.controller.abort();
+    this.finish({ status: 'discarded', selected: [] });
+  }
+}

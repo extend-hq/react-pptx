@@ -32,20 +32,20 @@ Import `@extend-ai/react-pptx/agent` in a browser or Node process. A session own
 
 ```ts
 import {
-  openPptxSession, createPptxAgent, listAgentTools, callAgentTool,
+  openPptxSession, createPptxAgent,
 } from '@extend-ai/react-pptx/agent';
 
 const session = await openPptxSession(bytes);
 const kit = createPptxAgent(session, { edits: 'propose' });
-const { tools } = listAgentTools(kit.tools);
+const { tools } = kit.listTools();
 const system = kit.instructions;
 
-async function runTool(name: string, input: unknown, turnId: string) {
-  return callAgentTool(kit.tools, name, input, { turnId });
+async function runTool(name: string, input: unknown, toolCallId: string) {
+  return kit.callTool(name, input, toolCallId);
 }
 ```
 
-Each definition has a name, description and JSON Schema. Each result has MCP-style `content`, optional `structuredContent` and an error flag on failure. The SDK has no React or model-provider dependency. In Node, supply the parser bytes once before opening a session.
+Create a kit per assistant turn and give each call a distinct ID. Repeating an ID within a turn returns the same result. For a lower-level integration, use `createPptxTools`, `listAgentTools` and `callAgentTool`. Each definition has a name, description and JSON Schema. Each result has MCP-style `content`, optional `structuredContent` and an error flag on failure. The SDK has no React or model-provider dependency. In Node, supply the parser bytes once before opening a session.
 
 ```ts
 import { readFile } from 'node:fs/promises';
@@ -62,7 +62,48 @@ setWasmSource(await readFile(new URL(import.meta.resolve('@extend-ai/react-pptx/
 
 Edits apply as a batch. A refused edit leaves the saved deck and undo history intact. Slides are numbered from one. Read again after changing slide order. Masters, layouts, speaker notes and protected text are available for inspection where represented in the slide model. PPT and OpenDocument sessions expose read and find.
 
-Choose `edits: 'apply'` for direct edits, `'propose'` for a draft the user can review, or `'off'` for a read-only tool list. In proposal mode subsequent reads see the draft. Call `kit.getProposal()?.getEdits()` for before/after values, then `accept()` or `discard()`. Acceptance checks that the live session still matches the proposal's starting revision. The revision is an in-memory concurrency check. The exported PowerPoint file contains ordinary slide edits.
+Choose `edits: 'apply'` for direct edits, `'propose'` for a draft the user can review, or `'off'` for a read-only tool list. The exported PowerPoint presentation contains ordinary slide edits.
+
+### Review individual edits
+
+In proposal mode, subsequent reads see the draft and the viewer keeps showing the saved deck. Use `PptxProposalReview` from `@extend-ai/react-pptx` with the `proposal` prop for a React review card. Supply `renderReview` for custom controls. Other hosts can subscribe to `proposal.subscribe` and read `proposal.getSnapshot()` for the status, before/after values, selection and accepted indices.
+
+```ts
+const proposal = kit.getProposal();
+if (proposal) {
+  proposal.setSelected(0, false);
+  if (proposal.getSnapshot().selected.length) await proposal.accept();
+  else proposal.discard();
+}
+```
+
+All edits start selected. `accept()` applies the selection and rejects unchecked edits. Alternatively, pass `accept({ only: [0, 2] })` with zero-based indices into `getEdits()`. Operations that made no change have no review entry. The selected edits commit in their original order as one undo step. If the deck changed or an edit needs an excluded change, acceptance fails without writing anything. Adjust the selection for dependencies or request a fresh proposal after a change to the deck.
+
+### Stream direct edits
+
+Enable `streaming: true` and forward tool events from the harness to `kit.stream.handle`. Keep the same ID for input deltas and execution. Send the revision first and put `text` or `replace` after the target fields, including bounds for a new text box. A provider that sends only complete inputs can still execute the tools.
+
+```ts
+const liveKit = createPptxAgent(session, { streaming: true, signal });
+const stream = liveKit.stream;
+stream?.subscribe(() => {
+  const parsed = session.getParsed();
+  render({ ...parsed, document: stream.getPreview() ?? parsed.document });
+});
+try {
+  for await (const event of events) {
+    stream?.handle(event);
+    if (event.type === 'tool-input') {
+      const result = await liveKit.callTool(toolNameFor(event.id), event.input, event.id);
+      await sendResult(event.id, result);
+    }
+  }
+} finally {
+  stream?.settle();
+}
+```
+
+Continue subscribing to the session for committed edits. `getWriting()` identifies active calls and targets. `onStreamText` reports additions and their UTF-16 offsets. For new boxes the target is the containing slide until PowerPoint object IDs are assigned. The preview covers paragraph and table-cell text, quoted replacements and new text boxes. Geometry and slide order update on completion. Abandoning a call, aborting the turn or replacing the current revision clears unfinished previews. Only successful execution updates the saved bytes and undo history.
 
 Consecutive direct calls with the same turn ID undo together. Use `session.undo()`, `session.redo()`, and `await session.exportBytes()` to save. To attach an editor, construct a session with `createPptxSession(bytes, parsed, { view, isReadOnly })`, subscribe to changes, and render `session.getParsed()`. The optional view supplies current slide or selection context to the harness. Close the session when the presentation is replaced.
 

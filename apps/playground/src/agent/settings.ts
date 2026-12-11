@@ -128,6 +128,7 @@ export interface AgentSettings {
    */
   openaiApi: 'auto' | AgentOpenAIApi;
   proposeEdits: boolean;
+  streamEdits: boolean;
   /**
    * Scroll the document to each change as the assistant makes it. Off by
    * default: the page then only moves when the user moves it.
@@ -146,6 +147,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   baseURLs: { anthropic: '', openai: '', google: '' },
   openaiApi: 'auto',
   proposeEdits: false,
+  streamEdits: true,
   followEdits: false,
 };
 
@@ -217,6 +219,7 @@ export function loadSettings(): AgentSettings {
     openaiApi:
       stored.openaiApi === 'responses' || stored.openaiApi === 'chat' ? stored.openaiApi : 'auto',
     proposeEdits: stored.proposeEdits === true,
+    streamEdits: stored.streamEdits !== false,
     followEdits: stored.followEdits === true,
   });
 }

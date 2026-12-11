@@ -2,7 +2,8 @@ import { parsePresentation } from '../parse';
 import type { ParsedPresentation } from '../types';
 import { patchPackage, type ObjectEdit } from './package-edit';
 import { indexPptxBlocks, pptxSlideId } from './read';
-import { planPptxOps, type PptxChange, type PptxOp } from './ops';
+import { PptxProposal } from './proposal';
+import { planPptxOps, type PptxOp } from './ops';
 
 export interface PptxSessionOptions {
   isReadOnly?: () => boolean;
@@ -77,6 +78,7 @@ export class PptxAgentSession {
   }
   close() {
     this.closed = true;
+    for (const listener of this.listeners) listener();
     this.listeners.clear();
     this.undoStack = [];
     this.redoStack = [];
@@ -177,74 +179,16 @@ export class PptxAgentSession {
       isReadOnly: () => this.isReadOnly(),
     });
     draft.revision = revision;
-    return new PptxProposal(draft, async (signal) => {
-      await this.enqueue(async () => {
-        this.commit(draft.state, {
-          expectedRevision: revision,
-          ...(group ? { group } : {}),
-          signal,
-        });
-      });
-    });
-  }
-}
-
-export class PptxProposal {
-  private controller = new AbortController();
-  private status: 'open' | 'accepting' | 'accepted' | 'discarded' = 'open';
-  private edits: PptxChange[] = [];
-  constructor(
-    private draft: PptxAgentSession,
-    private commit: (signal: AbortSignal) => Promise<void>,
-  ) {}
-  private listeners = new Set<() => void>();
-  subscribe(listener: () => void) {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-  private finish() {
-    this.draft.close();
-    for (const listener of this.listeners) listener();
-    this.listeners.clear();
-  }
-  getModel() {
-    return this.draft.getModel();
-  }
-  getRevision() {
-    return this.draft.getRevision();
-  }
-  getEdits(): readonly PptxChange[] {
-    return this.edits;
-  }
-  getStatus() {
-    return this.status;
-  }
-  async apply(ops: readonly PptxOp[], options: PptxApplyOptions = {}) {
-    if (this.status !== 'open') throw new Error('This proposal is closed.');
-    const result = await this.draft.apply(ops, options);
-    this.edits.push(...result.changes);
-    return result;
-  }
-  async accept() {
-    if (this.status !== 'open' || !this.edits.length) throw new Error('No open edits to accept.');
-    this.status = 'accepting';
-    try {
-      await this.draft.whenIdle();
-      await this.commit(this.controller.signal);
-      this.status = 'accepted';
-      this.finish();
-    } catch (error) {
-      if (!this.controller.signal.aborted) this.status = 'open';
-      throw error;
-    }
-  }
-  discard() {
-    if (this.status === 'accepted') return;
-    this.status = 'discarded';
-    this.controller.abort();
-    this.finish();
+    return new PptxProposal(draft, (signal, replay) =>
+      this.enqueue(async () => {
+        const options = { expectedRevision: revision, ...(group ? { group } : {}), signal };
+        this.check(options);
+        if (!replay) return this.commit(draft.state, options);
+        const selected = new PptxAgentSession(this.state.bytes, this.state.parsed);
+        await replay(selected);
+        this.commit(selected.state, options);
+      }),
+    );
   }
 }
 

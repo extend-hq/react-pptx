@@ -11,6 +11,7 @@ export type PptxOp =
   | { op: 'addTextBox'; slide: number; bounds: Rect; text: string };
 
 export interface PptxChange {
+  operation: PptxOp;
   block: string;
   change: 'created' | 'changed';
   label: string;
@@ -60,6 +61,7 @@ export function planPptxOps(model: PresentationDocument, ops: readonly PptxOp[])
         if (op.slide === op.to) continue;
         patches.push({ order: 'move', slide: op.slide, to: op.to });
         changes.push({
+          operation: op,
           block: pptxSlideId(model.slides[op.slide - 1]!),
           change: 'changed',
           label: 'Move slide',
@@ -72,6 +74,7 @@ export function planPptxOps(model: PresentationDocument, ops: readonly PptxOp[])
         if (!layoutFrom) throw new Error('Choose an existing slide to inherit its layout.');
         patches.push({ order: 'append', layoutFrom });
         changes.push({
+          operation: op,
           block: '',
           change: 'created',
           label: 'Add slide',
@@ -88,6 +91,7 @@ export function planPptxOps(model: PresentationDocument, ops: readonly PptxOp[])
       const text = textValue(op.text);
       patches.push({ part: slide.sourcePart, addTextBox: { bounds: op.bounds, text } });
       changes.push({
+        operation: op,
         block: pptxSlideId(slide),
         change: 'created',
         label: 'Add text box on slide ' + op.slide,
@@ -137,6 +141,7 @@ export function planPptxOps(model: PresentationDocument, ops: readonly PptxOp[])
       texts.set(block.id, after);
     } else throw new Error('Unknown edit operation.');
     changes.push({
+      operation: op,
       block: block.id,
       change: 'changed',
       label: 'Slide ' + block.slide + ' · ' + (node.name || node.type),

@@ -1,6 +1,7 @@
 import { errorResult, textResult, type AgentTool, type JsonSchema } from './tool';
 import { findInPptx, readPptx } from './read';
-import type { PptxAgentSession, PptxProposal } from './session';
+import type { PptxAgentSession } from './session';
+import type { PptxProposal } from './proposal';
 import type { PptxOp } from './ops';
 
 export interface PptxToolsOptions {
@@ -35,9 +36,7 @@ const editSchema = object(
             description:
               'Target id from read. Text edits use a paragraph id. Bounds edits use an object id.',
           },
-          text: string,
           find: string,
-          replace: string,
           occurrence: integer,
           slide: integer,
           to: integer,
@@ -48,6 +47,8 @@ const editSchema = object(
             'width',
             'height',
           ]),
+          text: string,
+          replace: string,
         },
         ['op'],
       ),
@@ -65,7 +66,8 @@ function record(value: unknown): Record<string, unknown> {
 export type PptxToolSession = Pick<
   PptxAgentSession,
   'getModel' | 'getRevision' | 'isReadOnly' | 'apply' | 'createProposal' | 'view'
->;
+> &
+  Partial<Pick<PptxAgentSession, 'subscribe'>>;
 
 export function createPptxTools(session: PptxToolSession, options: PptxToolsOptions = {}) {
   let proposal: PptxProposal | undefined;
@@ -144,7 +146,7 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
   if (options.edits !== 'off' && !session.isReadOnly())
     add(
       'pptx_edit',
-      'Apply a batch atomically at the revision returned by read or find. setText takes block and text. replaceText takes block, find, replace and optional 1-based occurrence. setBounds takes object block and bounds in EMUs (914400 per inch, group children use group coordinates). addTextBox takes a 1-based slide, text and bounds. Send moveSlide (slide, to) or addSlide (append, optional layoutFrom) as a single operation, then read again.',
+      'Apply a batch atomically at the revision returned by read or find. Write revision first, then ops. Put text or replace last in each edit. setText takes block and text. replaceText takes block, find, replace and optional 1-based occurrence. setBounds takes object block and bounds in EMUs (914400 per inch, group children use group coordinates). addTextBox takes a 1-based slide, text and bounds. Send moveSlide (slide, to) or addSlide (append, optional layoutFrom) as a single operation, then read again.',
       editSchema,
       false,
       async (input, turnId) => {
@@ -176,4 +178,3 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
       proposal?.getEdits().length && proposal.getStatus() === 'open' ? proposal : undefined,
   };
 }
-export const createPptxAgent = createPptxTools;

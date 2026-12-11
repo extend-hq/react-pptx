@@ -1,3 +1,4 @@
+import type { ParsedPresentation } from '@extend-ai/react-pptx';
 import * as React from 'react';
 import type { PptxAgentSession } from '@extend-ai/react-pptx/agent';
 import { createAgentChat, type AgentChat, type AgentChatState } from './chat';
@@ -76,4 +77,20 @@ export function useAgentChatState(chat: AgentChat): AgentChatState {
 export function disposeAgentChat(store: PptxAgentSession) {
   kept.chats.get(store)?.chat.dispose();
   kept.chats.delete(store);
+}
+
+const emptySubscription = () => () => {};
+export function useAgentPreview(
+  session: PptxAgentSession | undefined,
+): ParsedPresentation | undefined {
+  const chat = session && agentChatFor(session);
+  const preview = React.useSyncExternalStore(
+    chat?.subscribe ?? emptySubscription,
+    () => chat?.getState().preview,
+  );
+  const parsed = session?.getParsed();
+  return React.useMemo(
+    () => (parsed && preview ? { ...parsed, document: preview } : undefined),
+    [parsed, preview],
+  );
 }

@@ -43,6 +43,7 @@ import { useTheme } from 'next-themes';
 import { BlockInspector } from '@/BlockInspector';
 import { ObjectEditor } from '@/ObjectEditor';
 import { AgentToggle } from '@/agent/agent-toggle';
+import { useAgentPreview } from '@/agent/use-agent-chat';
 import { AgentPanel } from '@/agent/agent-panel';
 import type { AgentKeys } from '@/agent/settings';
 import { indexPptxBlocks, type PptxAgentSession } from '@extend-ai/react-pptx/agent';
@@ -1087,6 +1088,8 @@ export function App() {
       },
     },
   });
+  const streamed = useAgentPreview(editing.session);
+  const preview = readOnly || presenting ? undefined : streamed;
   // Only PowerPoint packages can be edited and saved; every other format is view only.
   const viewOnly = !!parsed && parsed.document.format !== 'pptx';
 
@@ -1330,7 +1333,7 @@ export function App() {
               {editing.session && (
                 <ReactPptxViewer
                   ref={viewer.ref}
-                  source={editing.session.getParsed()}
+                  source={preview ?? editing.session.getParsed()}
                   mode={mode}
                   zoom={zoom}
                   slideIndex={slide}
@@ -1341,6 +1344,7 @@ export function App() {
                   searchQuery={search}
                   activeSearchResult={activeResult}
                   onLoad={(next) => {
+                    if (next === preview) return;
                     setParsed(next);
                     setSlideCount(next.document.slides.length);
                   }}
@@ -1367,7 +1371,7 @@ export function App() {
             }
             rootRef={blockRootRef}
             parsed={parsed}
-            disabled={readOnly || viewOnly || presenting || !editing.ready}
+            disabled={readOnly || viewOnly || presenting || !!preview || !editing.ready}
             busy={editing.busy}
             revision={editing.revision}
             slideIndex={mode === 'slide' ? slide : undefined}

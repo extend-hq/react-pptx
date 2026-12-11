@@ -1,6 +1,7 @@
 import {
   createPptxAgent,
   type PptxAgentSession,
+  type PptxAgentStream,
   type PptxProposal,
   type AgentToolResult,
 } from '@extend-ai/react-pptx/agent';
@@ -108,6 +109,8 @@ export type ChatMessage = ChatUserMessage | ChatAssistantMessage | ChatNote;
 export interface AgentChatState {
   messages: readonly ChatMessage[];
   running: boolean;
+  writing: ReturnType<PptxAgentStream['getWriting']>;
+  preview: ReturnType<PptxAgentStream['getPreview']>;
 }
 
 export interface AgentChatOptions {
@@ -121,6 +124,7 @@ export interface AgentTurnOptions {
   /** The assistant may read the document but not change it. */
   readOnly: boolean;
   proposeEdits?: boolean;
+  streamEdits?: boolean;
 }
 
 export interface AgentChat {
@@ -131,7 +135,7 @@ export interface AgentChat {
   stop(): void;
   /** Forgets the conversation. The document stays as it is. */
   reset(): void;
-  /** Takes a turn's changes out of the document, leaving later ones alone. */
+  /** Undoes a turn when it is the most recent edit. */
   revert(messageId: string): Promise<void>;
   /** Scrolls a block into view. */
   reveal(block: string): boolean;
@@ -215,10 +219,10 @@ function describeFailure(error: unknown): {
 export function createAgentChat(options: AgentChatOptions): AgentChat {
   const { store } = options;
   let messages: ChatMessage[] = [];
-  let state: AgentChatState = { messages, running: false };
+  let state: AgentChatState = { messages, running: false, writing: [], preview: undefined };
   const listeners = new Set<() => void>();
   let conversation: { key: string; value: AgentConversation } | undefined;
-  let running: { controller: AbortController } | undefined;
+  let running: { controller: AbortController; stream: PptxAgentStream | undefined } | undefined;
   /** Counts resets, so a turn that outlives one knows not to report. */
   let generation = 0;
   let notifyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -233,6 +237,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
         m.role === 'assistant' ? { ...m, canUndo: store.canUndo(m.turnId) } : m,
       ),
       running: running !== undefined,
+      writing: running?.stream?.getWriting() ?? [],
+      preview: running?.stream?.getPreview(),
     };
     for (const listener of [...listeners]) {
       listener();
@@ -274,10 +280,13 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       unsubscribe();
       pending.delete(proposal);
       const total = proposal.getEdits().length;
+      const count = proposal.getSnapshot().acceptedIndices.length;
       const label =
-        (status === 'accepted' ? 'Accepted ' : 'Rejected ') +
-        total +
-        (total === 1 ? ' edit' : ' edits');
+        status === 'accepted' && count !== total
+          ? `Accepted ${count} of ${total} edits`
+          : (status === 'accepted' ? 'Accepted ' : 'Rejected ') +
+            total +
+            (total === 1 ? ' edit' : ' edits');
       decisions.push(
         `${label}. Re-read the current document before relying on earlier proposed text.`,
       );
@@ -455,6 +464,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
         turnId,
         edits: turn.readOnly ? 'off' : turn.proposeEdits ? 'propose' : 'apply',
         signal: controller.signal,
+        streaming: turn.streamEdits ?? true,
       });
       const note = kit.getContext();
       const contextText = [...decisions, note].filter(Boolean).join('\n');
@@ -462,7 +472,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       const context = contextText
         ? `<document_context>\n${contextText}\n</document_context>`
         : undefined;
-      running = { controller };
+      running = { controller, stream: kit.stream };
+      kit.stream?.subscribe(publish);
 
       // A conversation is kept in its harness's own format, and a provider
       // may refuse a history that another model, or another server, wrote.
@@ -509,6 +520,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       const finish = (
         update: (message: ChatAssistantMessage) => Partial<ChatAssistantMessage>,
       ): void => {
+        kit.stream?.settle();
         if (running?.controller === controller) {
           running = undefined;
         }
@@ -547,6 +559,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
             if (mine !== generation) {
               return;
             }
+            if ('id' in event) kit.stream?.handle(event);
             replace(messageId, (message) => applyEvent(message, event));
             // The beginning and end of a tool call are worth showing at
             // once. Text and tool input arrive in a stream of small pieces.

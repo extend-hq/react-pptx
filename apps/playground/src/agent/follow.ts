@@ -7,6 +7,7 @@ export interface EditFollower {
 export function createEditFollower(): EditFollower {
   const settled = new Set<string>();
   let begun = false;
+  let writing: string | undefined;
 
   return {
     next(state) {
@@ -30,7 +31,10 @@ export function createEditFollower(): EditFollower {
       }
       begun = true;
 
-      return landed;
+      const block = state.writing.at(-1)?.blocks.at(-1);
+      const next = block && block !== writing ? block : landed;
+      writing = block;
+      return next;
     },
   };
 }

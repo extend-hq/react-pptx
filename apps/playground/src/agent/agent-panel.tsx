@@ -155,7 +155,7 @@ interface ToolSummary {
   tone: 'normal' | 'muted' | 'error';
 }
 
-function summarizeTool(part: ChatToolPart): ToolSummary {
+function summarizeTool(part: ChatToolPart, writing: boolean): ToolSummary {
   const input = isRecord(part.input) ? part.input : {};
   const structured = part.result?.structuredContent;
   const active = part.state === 'input' || part.state === 'running';
@@ -206,7 +206,7 @@ function summarizeTool(part: ChatToolPart): ToolSummary {
       if (part.state === 'input') {
         return {
           icon: <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />,
-          label: 'Preparing an edit…',
+          label: writing ? 'Writing on the slide…' : 'Preparing an edit…',
           active,
           tone,
         };
@@ -269,8 +269,18 @@ function prettyJson(value: unknown): string {
   }
 }
 
-function ToolRow({ part, latest }: { part: ChatToolPart; latest: boolean }): React.ReactElement {
-  const summary = summarizeTool(part);
+function ToolRow({
+  part,
+  latest,
+  writingBlock,
+  onReveal,
+}: {
+  part: ChatToolPart;
+  latest: boolean;
+  writingBlock: string | undefined;
+  onReveal(block: string): void;
+}): React.ReactElement {
+  const summary = summarizeTool(part, !!writingBlock);
   const animation = TOOL_ANIMATIONS.get(part.name);
   const inputText = part.input !== undefined ? prettyJson(part.input) : part.inputText;
   const resultText = part.result?.content.map((entry) => entry.text).join('\n');
@@ -304,6 +314,17 @@ function ToolRow({ part, latest }: { part: ChatToolPart; latest: boolean }): Rea
             className="size-3.5! shrink-0 opacity-70 transition-transform group-data-panel-open/row:rotate-90"
           />
         </CollapsibleTrigger>
+        {writingBlock && (
+          <Button
+            className="ms-auto h-6 shrink-0 px-1.5 text-xs sm:h-6"
+            onClick={() => onReveal(writingBlock)}
+            size="xs"
+            variant="ghost"
+          >
+            <HugeiconsIcon icon={Target01Icon} aria-hidden="true" />
+            Show
+          </Button>
+        )}
       </Marker>
       <CollapsiblePanel>
         <div className="mt-2 ms-2 flex flex-col gap-2 border-s-2 ps-3.5">
@@ -450,12 +471,14 @@ const ERROR_TITLES: Record<NonNullable<ChatAssistantMessage['error']>['kind'], s
 };
 
 const AssistantRow = React.memo(function AssistantRow({
+  writing,
   message,
   onReveal,
   onRevert,
   readOnly,
   onOpenSettings,
 }: {
+  writing: AgentChatState['writing'] | undefined;
   message: ChatAssistantMessage;
   onReveal(block: string): void;
   onRevert(messageId: string): void;
@@ -485,7 +508,13 @@ const AssistantRow = React.memo(function AssistantRow({
           ) : part.type === 'reasoning' ? (
             <ReasoningRow key={index} part={part} />
           ) : (
-            <ToolRow key={part.id} latest={working && part === last} part={part} />
+            <ToolRow
+              key={part.id}
+              latest={working && part === last}
+              part={part}
+              onReveal={onReveal}
+              writingBlock={writing?.find((entry) => entry.toolCallId === part.id)?.blocks.at(-1)}
+            />
           ),
         )}
 
@@ -569,6 +598,7 @@ const AssistantRow = React.memo(function AssistantRow({
 });
 
 function Transcript({
+  writing,
   messages,
   running,
   onReveal,
@@ -576,6 +606,7 @@ function Transcript({
   readOnly,
   onOpenSettings,
 }: {
+  writing: AgentChatState['writing'];
   messages: readonly ChatMessage[];
   running: boolean;
   onReveal(block: string): void;
@@ -612,7 +643,7 @@ function Transcript({
                     onReveal={onReveal}
                     onRevert={onRevert}
                     readOnly={readOnly}
-                    // Only the turn under way has anything being written.
+                    writing={message.id === lastId ? writing : undefined}
                   />
                 )}
               </MessageScrollerItem>
@@ -929,6 +960,7 @@ export const AgentPanel = React.memo(function AgentPanel({
     void chat.send(prompt, config, {
       readOnly,
       proposeEdits: settings.proposeEdits,
+      streamEdits: settings.streamEdits,
     });
     return true;
   };
@@ -1016,6 +1048,7 @@ export const AgentPanel = React.memo(function AgentPanel({
             <div className="min-h-0 flex-1">
               <Transcript
                 messages={state.messages}
+                writing={state.writing}
                 onOpenSettings={openSettings}
                 onReveal={reveal}
                 onRevert={revert}

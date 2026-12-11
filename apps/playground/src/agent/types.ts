@@ -1,4 +1,8 @@
-import type { AgentTool, AgentToolCallContext, AgentToolResult } from '@extend-ai/react-pptx/agent';
+import type {
+  AgentTool,
+  AgentToolCallContext,
+  PptxToolStreamEvent,
+} from '@extend-ai/react-pptx/agent';
 
 /** Each harness runs the same document tools and reports the same events to the panel. */
 export type AgentHarnessId = 'ai-sdk' | 'anthropic-sdk' | 'openai-sdk' | 'langchain' | 'google-adk';
@@ -82,11 +86,7 @@ export type AgentTurnEvent =
   | { type: 'text'; delta: string }
   /** More of the model's reasoning, where the provider shows any. */
   | { type: 'reasoning'; delta: string }
-  | { type: 'tool-start'; id: string; name: string }
-  | { type: 'tool-input-delta'; id: string; delta: string }
-  | { type: 'tool-input'; id: string; input: unknown }
-  | { type: 'tool-result'; id: string; result: AgentToolResult }
-  | { type: 'tool-abandoned'; id: string }
+  | PptxToolStreamEvent
   /** Tokens used so far in this turn, summed over its model calls. */
   | { type: 'usage'; inputTokens: number; outputTokens: number };
 
