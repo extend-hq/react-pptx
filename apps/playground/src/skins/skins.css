@@ -1820,7 +1820,7 @@ html[data-skin="glass"] {
   html[data-skin] [data-playground-host] header > div:first-child > div {
     display: none;
   }
-  html[data-skin] [data-playground-host] header > div:nth-child(2) > a {
+  html[data-skin] [data-playground-host] header > div:nth-child(2) > a[data-slot="button"] {
     font-size: 0;
     gap: 0;
     min-width: 0;

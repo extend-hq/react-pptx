@@ -161,6 +161,9 @@ test('narrow previews keep the assistant and theme switcher reachable', async ({
   for (const [, name] of skins) {
     await expect(picker).toBeInViewport();
     await chooseTheme(page, name);
+    const demo = page.getByRole('link', { name: 'Vanilla JS' });
+    await expect(demo).toBeInViewport();
+    await expect(demo).toHaveCSS('font-size', '0px');
     await page.getByRole('button', { name: 'Close agent', exact: true }).click();
     await expect(panel).toHaveCount(0);
     await page.getByRole('button', { name: 'Open agent', exact: true }).click();
