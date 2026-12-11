@@ -32,6 +32,142 @@ async function openAssistant(page: Page, address?: string) {
   return panel;
 }
 
+const skins = [
+  ['glass', 'Liquid Glass'],
+  ['win98', 'Windows 98'],
+  ['aqua', 'Aqua'],
+  ['terminal', 'Terminal'],
+  ['material', 'Material You'],
+  ['default', 'Default'],
+] as const;
+
+async function chooseTheme(page: Page, name: string) {
+  await page.getByRole('button', { name: /^Theme,/ }).click();
+  await page.getByRole('menuitemradio', { name, exact: true }).click();
+}
+
+test('the agent stays visible beside Read only as the default deck loads', async ({ page }) => {
+  let ready!: () => void;
+  const release = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  await page.route('**/samples/*.pptx', async (route) => {
+    await release;
+    await route.continue();
+  });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  const ribbon = page
+    .locator('[data-slot="tabs"]')
+    .filter({ has: page.getByRole('switch', { name: 'Read only' }) });
+  const open = ribbon.getByRole('button', { name: 'Open agent', exact: true });
+  try {
+    await expect(open).toBeInViewport();
+    await expect(open).toBeDisabled();
+  } finally {
+    ready();
+  }
+  await open.click();
+  const composer = page.getByRole('textbox', { name: 'Message the assistant' });
+  await expect(composer).toBeVisible();
+  await expect(page).toHaveURL(/agent=1/);
+  await page.reload();
+  await expect(composer).toBeVisible();
+  await page.getByRole('button', { name: 'Close agent', exact: true }).click();
+  await expect(page).not.toHaveURL(/agent=1/);
+});
+
+test('all playground skins preserve the slide, agent draft and controls', async ({ page }) => {
+  await page.goto('/?agent=1');
+  const composer = page.getByRole('textbox', { name: 'Message the assistant' });
+  const readOnly = page.getByRole('switch', { name: 'Read only' });
+  const slider = page.getByRole('slider', { name: 'Zoom level' });
+  await page.getByRole('button', { name: 'Next slide', exact: true }).click();
+  await expect(page.getByRole('contentinfo')).toContainText('Slide 2 of');
+  await composer.fill('Keep this draft');
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  for (const [id, name] of skins) {
+    await chooseTheme(page, name);
+    await expect(page.locator('html')).toHaveAttribute('data-skin', id);
+    await expect(page.locator('html')).toHaveClass(id === 'default' ? /dark/ : /light/);
+    expect(new URL(page.url()).searchParams.get('skin')).toBe(id === 'default' ? null : id);
+    await expect(page.getByRole('contentinfo')).toContainText('Slide 2 of');
+    await expect(composer).toHaveValue('Keep this draft');
+    await expect(page.locator('[data-clippy-sprite]')).toHaveCount(id === 'default' ? 1 : 0);
+    if (id !== 'default')
+      await expect(page.locator('[data-agent-symbol="' + id + '"]')).toHaveCount(3);
+    if (id === 'glass') {
+      await expect(readOnly.locator('canvas[data-glass-control=switch]')).toBeAttached();
+      await readOnly.click();
+      await expect(readOnly).toBeChecked();
+      await readOnly.press('Space');
+      await expect(readOnly).not.toBeChecked();
+      await page.getByRole('button', { name: 'Reset zoom to 100%' }).click();
+      await slider.press('ArrowRight');
+      await expect(slider).toHaveAttribute('aria-valuenow', '101');
+      await page.getByRole('button', { name: 'Fit slide to current window' }).click();
+    }
+  }
+});
+
+test('Liquid Glass preserves the editor layout and keeps menus and selects interactive', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?agent=1');
+  await expect(page.getByRole('textbox', { name: 'Message the assistant' })).toBeVisible();
+  const layout = () =>
+    page.locator('header, main, aside[aria-label="Assistant"], footer').evaluateAll((elements) =>
+      elements.map((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return [x, y, width, height];
+      }),
+    );
+  const normal = await layout();
+  await chooseTheme(page, 'Liquid Glass');
+  const picker = page.getByRole('button', { name: /^Theme,/ });
+  await expect(picker).toHaveAttribute('data-glass-host', '');
+  await expect.poll(layout).toEqual(normal);
+  await expect(page.getByRole('link', { name: 'Vanilla JS' })).toBeInViewport();
+  await picker.click();
+  const menu = page.locator('[data-theme-menu][data-glass-popup="grow"]');
+  await expect(menu.locator(':scope > canvas')).toBeAttached();
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(skins.length);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+
+  await page.getByRole('button', { name: 'Close agent', exact: true }).click();
+  await page.getByRole('button', { name: 'Blocks', exact: true }).click();
+  const filter = page.getByRole('combobox', { name: 'Filter block type' });
+  await filter.click();
+  const list = page.locator('[data-glass-popup="stretch"][data-open]');
+  await expect(list.locator(':scope > canvas')).toBeAttached();
+  await list.getByRole('option', { name: 'text', exact: true }).click();
+  await expect(list).toBeHidden();
+  await expect(filter).toHaveText(/text/i);
+
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  const zoomMenu = page.locator('[data-glass-popup="grow"][data-open]');
+  await zoomMenu.getByRole('menuitem', { name: '100%', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Zoom level' })).toHaveAttribute('aria-valuenow', '100');
+});
+
+test('narrow previews keep the assistant and theme switcher reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?skin=glass&agent=1');
+  const picker = page.getByRole('button', { name: /^Theme,/ });
+  const panel = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  for (const [, name] of skins) {
+    await expect(picker).toBeInViewport();
+    await chooseTheme(page, name);
+    await page.getByRole('button', { name: 'Close agent', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open agent', exact: true }).click();
+    await expect(panel.getByRole('button', { name: 'Propose edits' })).toBeInViewport();
+  }
+});
+
 test('Clippy proposes a slide edit through the configured harness and shares undo with the editor', async ({
   page,
 }) => {
@@ -335,7 +471,13 @@ test('Clippy reviews native chart and table edits individually', async ({ page }
   const review = panel.getByRole('region', { name: 'Proposed edits' });
   await expect(review).toContainText('Add chart');
   await expect(review).toContainText('Spring cohort');
-  await review.getByRole('checkbox', { name: /Include edit 1/ }).click();
+  await chooseTheme(page, 'Liquid Glass');
+  const first = review.getByRole('checkbox', { name: /Include edit 1/ });
+  await expect(first.locator('canvas[data-glass-control=checkbox]')).toBeAttached();
+  await first.click();
+  await expect(first).not.toBeChecked();
+  await chooseTheme(page, 'Material You');
+  await expect(first).not.toBeChecked();
   await review.getByRole('button', { name: 'Accept selected (1)', exact: true }).click();
   await expect(panel).toContainText('Accepted 1 of 2 edits');
   const value = page.locator('.slide-canvas').getByText('Spring cohort', { exact: true });

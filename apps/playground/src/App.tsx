@@ -13,6 +13,7 @@ import {
   usePptxViewerThumbnails,
 } from '@extend-ai/react-pptx';
 import {
+  Code,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -40,6 +41,10 @@ import {
   Upload,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
+import { useSkin } from '@/skins/skin';
+import { ThemeMenu } from '@/skins/theme-menu';
+import desktop from '@/skins/golden-gate.webp';
+import { Glass } from '@/skins/glass';
 import { BlockInspector } from '@/BlockInspector';
 import { ObjectEditor } from '@/ObjectEditor';
 import { AgentToggle } from '@/agent/agent-toggle';
@@ -52,7 +57,6 @@ import {
   indexPptxBlocks,
   type PptxBlockTarget,
   type PptxViewContext,
-  type PptxAgentSession,
 } from '@extend-ai/react-pptx/agent';
 import { usePptxEditing } from '@/lib/use-pptx-editing';
 import {
@@ -110,6 +114,7 @@ const MIN_ZOOM = 10;
 const MAX_ZOOM = 400;
 const ZOOM_STEP = 10;
 const THUMBNAIL_WIDTH = 168;
+const RAIL_GUTTERS = 44;
 const THUMBNAIL_ROW_ESTIMATE = 112;
 const THUMBNAIL_OVERSCAN = 1;
 const THUMBNAIL_PREFETCH = 2;
@@ -200,15 +205,8 @@ function usePlayground() {
 /*                                  Title bar                                 */
 /* -------------------------------------------------------------------------- */
 
-function TitleBar({
-  session,
-  agentOpen,
-  setAgentOpen,
-}: {
-  session: PptxAgentSession | undefined;
-  agentOpen: boolean;
-  setAgentOpen(open: boolean): void;
-}) {
+function TitleBar() {
+  const skin = useSkin();
   const { downloadOriginal, fileName, openFilePicker, parsed, readOnly, editingReady } =
     usePlayground();
   const { resolvedTheme, setTheme } = useTheme();
@@ -233,13 +231,23 @@ function TitleBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        {session && <AgentToggle store={session} open={agentOpen} onOpenChange={setAgentOpen} />}
-        <Button className={titleButton} onClick={openFilePicker} size="sm" variant="ghost">
+        <Button
+          glass="action"
+          aria-label="Open"
+          title="Open"
+          className={titleButton}
+          onClick={openFilePicker}
+          size="sm"
+          variant="ghost"
+        >
           <FolderOpen />
           Open
         </Button>
         <Button
           className={titleButton}
+          glass="action"
+          aria-label="Download"
+          title="Download"
           disabled={!parsed || !editingReady}
           onClick={downloadOriginal}
           size="sm"
@@ -248,23 +256,40 @@ function TitleBar({
           <Download />
           Download
         </Button>
-        <RibbonDivider />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="size-7 sm:size-7"
-                onClick={() => setTheme(isDark ? 'light' : 'dark')}
-                size="icon-sm"
-                variant="ghost"
-              />
-            }
-          >
-            {isDark ? <Sun /> : <Moon />}
-          </TooltipTrigger>
-          <TooltipPopup side="bottom">{isDark ? 'Light mode' : 'Dark mode'}</TooltipPopup>
-        </Tooltip>
+        <Button
+          glass="action"
+          className={titleButton}
+          aria-label="Vanilla JS"
+          title="Vanilla JS"
+          size="sm"
+          variant="ghost"
+          render={<a href="/vanilla.html" />}
+        >
+          <Code />
+          Vanilla JS
+        </Button>
+        {skin === 'default' && (
+          <>
+            <RibbonDivider />
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                    className="size-7 sm:size-7"
+                    onClick={() => setTheme(isDark ? 'light' : 'dark')}
+                    size="icon-sm"
+                    variant="ghost"
+                  />
+                }
+              >
+                {isDark ? <Sun /> : <Moon />}
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{isDark ? 'Light mode' : 'Dark mode'}</TooltipPopup>
+            </Tooltip>
+          </>
+        )}
+        <ThemeMenu />
       </div>
     </header>
   );
@@ -710,7 +735,8 @@ function DeveloperRibbon() {
   );
 }
 
-function Ribbon() {
+function Ribbon({ children }: { children: React.ReactNode }) {
+  const skin = useSkin();
   const { readOnly, setReadOnly, viewOnly } = usePlayground();
   const [tab, setTab] = React.useState<RibbonTab>('Home');
   const panelClass = 'flex items-center';
@@ -722,22 +748,25 @@ function Ribbon() {
       value={tab}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <div className="min-w-0 overflow-x-auto [scrollbar-width:none]">
-          <TabsList
-            className="h-8 gap-0.5 p-0 *:data-[slot=tab-indicator]:bg-brand *:data-[slot=tabs-tab]:hover:bg-black/5 dark:*:data-[slot=tabs-tab]:hover:bg-white/5"
-            variant="underline"
-          >
-            {RIBBON_TABS.map((name) => (
-              <TabsTab
-                className="h-7 grow-0 rounded-sm px-2.5 text-[13px] font-normal text-foreground/75 hover:text-foreground data-active:font-semibold data-active:text-brand"
-                key={name}
-                value={name}
-              >
-                {name}
-              </TabsTab>
-            ))}
-          </TabsList>
-        </div>
+        <TabsList
+          data-glass-host={skin === 'glass' ? '' : undefined}
+          className="h-8 gap-0.5 p-0 *:data-[slot=tab-indicator]:bg-brand *:data-[slot=tabs-tab]:hover:bg-black/5 dark:*:data-[slot=tabs-tab]:hover:bg-white/5"
+          variant="underline"
+        >
+          <Glass kind="tabs" value={tab} />
+          {RIBBON_TABS.map((name) => (
+            <TabsTab
+              className="h-7 grow-0 rounded-sm px-2.5 text-[13px] font-normal text-foreground/75 hover:text-foreground data-active:font-semibold data-active:text-brand"
+              key={name}
+              value={name}
+            >
+              {skin === 'glass' && name === tab && (
+                <span aria-hidden="true" data-glass-highlight="" />
+              )}
+              {name}
+            </TabsTab>
+          ))}
+        </TabsList>
         <div className="ms-auto flex shrink-0 items-center">
           <RibbonToggle
             checked={readOnly}
@@ -745,9 +774,11 @@ function Ribbon() {
             label="Read only"
             onCheckedChange={setReadOnly}
           />
+          {children}
         </div>
       </div>
       <div className="mt-1 flex h-11 items-center overflow-x-auto rounded-lg border bg-background px-2 shadow-xs/5 [scrollbar-width:none]">
+        <Glass kind="tools" />
         <TabsPanel className={panelClass} value="Home">
           <HomeRibbon />
         </TabsPanel>
@@ -783,7 +814,7 @@ function SlideRail() {
     enabled: slideCount > 0,
     estimateSize: () => THUMBNAIL_ROW_ESTIMATE,
     getScrollElement: () => scrollRef.current,
-    initialRect: { height: 640, width: THUMBNAIL_WIDTH + 40 },
+    initialRect: { height: 640, width: THUMBNAIL_WIDTH + RAIL_GUTTERS },
     overscan: THUMBNAIL_OVERSCAN,
     paddingStart: 6,
     paddingEnd: 12,
@@ -801,7 +832,16 @@ function SlideRail() {
   );
   const { thumbnails } = usePptxViewerThumbnails(controller, {
     renderWindow,
-    resolution: { maxWidth: THUMBNAIL_WIDTH, maxHeight: 126 },
+    resolution: {
+      maxWidth: Math.max(
+        52,
+        Math.min(
+          THUMBNAIL_WIDTH,
+          (virtualizer.scrollRect?.width ?? THUMBNAIL_WIDTH + RAIL_GUTTERS) - RAIL_GUTTERS,
+        ),
+      ),
+      maxHeight: 126,
+    },
   });
 
   React.useEffect(() => {
@@ -812,7 +852,7 @@ function SlideRail() {
   return (
     <nav
       aria-label="Slide thumbnails"
-      className="flex w-[208px] shrink-0 flex-col"
+      className="flex w-[clamp(96px,16vw,212px)] shrink-0 flex-col"
       id="playground-slide-thumbnails"
     >
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
@@ -907,6 +947,7 @@ function StatusButton({
           />
         }
       >
+        <Glass kind="button" />
         {children}
       </TooltipTrigger>
       <TooltipPopup side="top">{label}</TooltipPopup>
@@ -921,18 +962,18 @@ function StatusBar() {
 
   return (
     <footer className="flex h-7 shrink-0 items-center gap-4 bg-chrome px-3 text-[11px] text-foreground/70">
-      <span className="tabular-nums">
+      <span className="truncate tabular-nums">
         {hasDeck ? `Slide ${p.slide + 1} of ${p.slideCount}` : 'Opening presentation…'}
       </span>
       {hasDeck ? (
         <span className="hidden sm:inline">{p.parsed?.document.format.toUpperCase()}</span>
       ) : null}
-      <span className="flex items-center gap-1.5">
+      <span className="hidden items-center gap-1.5 sm:flex">
         {hasDeck ? null : <Spinner className="size-3" />}
         {hasDeck ? 'Ready' : 'Loading…'}
       </span>
       <div className="flex-1" />
-      <div className="flex items-center gap-0.5">
+      <div className="hidden items-center gap-0.5 md:flex">
         <StatusButton
           active={p.notesOpen}
           label="Speaker notes"
@@ -949,7 +990,7 @@ function StatusBar() {
           <PanelLeft />
         </StatusButton>
       </div>
-      <div className="flex items-center gap-0.5">
+      <div className="hidden items-center gap-0.5 md:flex">
         <StatusButton active={p.mode === 'slide'} label="Normal" onClick={() => p.setMode('slide')}>
           <RectangleHorizontal />
         </StatusButton>
@@ -978,8 +1019,9 @@ function StatusBar() {
           <Minus className="size-3!" />
         </StatusButton>
         <Slider
-          aria-label="Zoom"
-          className="w-24 **:data-[slot=slider-control]:min-w-0 **:data-[slot=slider-indicator]:bg-foreground/40 **:data-[slot=slider-thumb]:size-3 sm:**:data-[slot=slider-thumb]:size-3"
+          data-zoom-slider=""
+          getAriaLabel={() => 'Zoom level'}
+          className="shrink-0 **:data-[slot=slider-control]:min-w-0 **:data-[slot=slider-indicator]:bg-foreground/40 **:data-[slot=slider-thumb]:size-3 sm:**:data-[slot=slider-thumb]:size-3"
           max={MAX_ZOOM}
           min={MIN_ZOOM}
           onValueChange={(value) =>
@@ -1021,6 +1063,7 @@ function StatusBar() {
 type OpenedFile = { name: string; source: string | File };
 
 export function App() {
+  const skin = useSkin();
   const viewer = usePptxViewer();
   const inputRef = React.useRef<HTMLInputElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
@@ -1033,7 +1076,16 @@ export function App() {
     name: DEFAULT_SAMPLE.file,
     source: DEFAULT_SAMPLE.source,
   });
-  const [agentOpen, setAgentOpen] = React.useState(false);
+  const [agentOpen, setAgentVisible] = React.useState(
+    () => new URLSearchParams(window.location.search).get('agent') === '1',
+  );
+  function setAgentOpen(open: boolean) {
+    const url = new URL(window.location.href);
+    if (open) url.searchParams.set('agent', '1');
+    else url.searchParams.delete('agent');
+    window.history.replaceState(window.history.state, '', url);
+    setAgentVisible(open);
+  }
   const [keys, setKeys] = React.useState<AgentKeys>({ openai: '', anthropic: '', google: '' });
   const [selectedBlock, setSelectedBlock] = React.useState<string>();
   const [mode, setMode] = React.useState<ViewerMode>('slide');
@@ -1322,8 +1374,15 @@ export function App() {
           type="file"
         />
 
-        <TitleBar session={editing.session} agentOpen={agentOpen} setAgentOpen={setAgentOpen} />
-        <Ribbon />
+        {skin === 'glass' && <img data-desktop="" src={desktop} alt="" draggable={false} />}
+        <TitleBar />
+        <Ribbon>
+          <AgentToggle
+            store={editing.session}
+            open={agentOpen && !!editing.session}
+            onOpenChange={setAgentOpen}
+          />
+        </Ribbon>
 
         {editing.error && (
           <div role="alert" className="px-3 pb-2 text-sm text-destructive-foreground">
@@ -1332,7 +1391,7 @@ export function App() {
         )}
         {!readOnly && (
           <div
-            className="h-6 shrink-0 truncate px-3 pb-2 text-xs text-muted-foreground"
+            className="hidden h-6 shrink-0 truncate px-3 pb-2 text-xs text-muted-foreground sm:block"
             role="status"
           >
             {viewOnly

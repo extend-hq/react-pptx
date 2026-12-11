@@ -1,3 +1,4 @@
+import { AgentSymbol } from '@/skins/agent-symbol';
 import * as React from 'react';
 import type { PptxAgentSession } from '@extend-ai/react-pptx/agent';
 import { Button } from '@/components/ui/button';
@@ -14,14 +15,16 @@ export const AgentToggle = React.memo(function AgentToggle({
   open,
   onOpenChange,
 }: {
-  store: PptxAgentSession;
+  store: PptxAgentSession | undefined;
   open: boolean;
   onOpenChange(open: boolean): void;
 }): React.ReactElement {
-  const { running } = useAgentChatState(agentChatFor(store));
   return (
     <Button
+      glass="agent"
+      disabled={!store}
       aria-expanded={open}
+      aria-controls={open ? 'presentation-agent' : undefined}
       className={cn(
         'ms-1 h-7 gap-1.5 rounded-md px-2 font-normal text-[13px] sm:h-7',
         open && 'bg-brand/10 text-brand hover:bg-brand/15 dark:bg-brand/20',
@@ -30,15 +33,22 @@ export const AgentToggle = React.memo(function AgentToggle({
       size="sm"
       variant="ghost"
     >
-      <img alt="" className="-mx-0.5 size-5 shrink-0 object-contain" src={clippyImage} />
+      <AgentSymbol>
+        <img alt="" className="-mx-0.5 size-5 shrink-0 object-contain" src={clippyImage} />
+      </AgentSymbol>
       {open ? 'Close agent' : 'Open agent'}
-      {running && !open ? (
-        <span
-          aria-label="The assistant is working"
-          className="size-1.5 animate-pulse rounded-full bg-brand"
-          role="status"
-        />
-      ) : null}
+      {store && !open && <AgentActivity store={store} />}
     </Button>
   );
 });
+
+function AgentActivity({ store }: { store: PptxAgentSession }) {
+  const { running } = useAgentChatState(agentChatFor(store));
+  return running ? (
+    <span
+      aria-label="The assistant is working"
+      className="size-1.5 animate-pulse rounded-full bg-brand"
+      role="status"
+    />
+  ) : null;
+}

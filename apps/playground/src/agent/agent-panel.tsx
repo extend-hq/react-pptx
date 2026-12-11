@@ -1,3 +1,5 @@
+import { AgentSymbol } from '@/skins/agent-symbol';
+import { Glass } from '@/skins/glass';
 import * as React from 'react';
 import type { PptxAgentSession } from '@extend-ai/react-pptx/agent';
 import {
@@ -426,6 +428,7 @@ function ChangesCard({
                 title={gone ? undefined : 'Show in the presentation'}
                 type="button"
               >
+                <Glass kind="button" />
                 <ChangeGlyph change={change.change} />
                 <span
                   className={cn(
@@ -448,6 +451,7 @@ function ChangesCard({
           onClick={() => setExpanded(!expanded)}
           type="button"
         >
+          <Glass kind="button" />
           {expanded ? 'Show fewer' : `Show all ${changes.length}`}
         </button>
       ) : null}
@@ -687,6 +691,7 @@ function EmptyState({
               onClick={() => onSuggest(suggestion)}
               type="button"
             >
+              <Glass kind="button" />
               {suggestion}
             </button>
           ))}
@@ -814,6 +819,7 @@ function Composer({
             title="Harness, model and key"
             type="button"
           >
+            <Glass kind="button" />
             <HugeiconsIcon
               icon={SlidersHorizontalIcon}
               aria-hidden="true"
@@ -833,6 +839,7 @@ function Composer({
               title="Review suggested changes before applying them"
               type="button"
             >
+              <Glass kind="button" />
               <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" className="size-3.5!" />
               Propose edits
             </button>
@@ -980,6 +987,7 @@ export const AgentPanel = React.memo(function AgentPanel({
 
   return (
     <aside
+      id="presentation-agent"
       aria-label="Assistant"
       className="flex min-h-0 w-[400px] max-w-[45vw] shrink-0 flex-col overflow-hidden border-s bg-background max-sm:absolute max-sm:inset-y-0 max-sm:end-0 max-sm:z-20 max-sm:w-full max-sm:max-w-full"
     >
@@ -999,7 +1007,9 @@ export const AgentPanel = React.memo(function AgentPanel({
           </>
         ) : (
           <>
-            <img alt="" className="size-5 shrink-0 object-contain" src={clippyImage} />
+            <AgentSymbol>
+              <img alt="" className="size-5 shrink-0 object-contain" src={clippyImage} />
+            </AgentSymbol>
             <h2 className="font-semibold text-[13px]">Assistant</h2>
             <span className="min-w-0 truncate text-muted-foreground text-xs">
               {harnessInfo(settings.harness).label}

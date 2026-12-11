@@ -1,3 +1,4 @@
+import { Glass } from '@/skins/glass';
 import * as React from 'react';
 import {
   ArrowRight01Icon,
@@ -132,6 +133,7 @@ export function AgentSettingsView({
                   onClick={() => change({ harness: entry.id })}
                   type="button"
                 >
+                  <Glass kind="button" />
                   <span
                     className={cn(
                       'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border',
@@ -180,6 +182,7 @@ export function AgentSettingsView({
                   onClick={() => change({ provider: id })}
                   type="button"
                 >
+                  <Glass kind="button" />
                   {PROVIDERS[id].label}
                 </button>
               ))}
@@ -239,6 +242,7 @@ export function AgentSettingsView({
                     title={entry.id}
                     type="button"
                   >
+                    <Glass kind="button" />
                     {entry.label}
                   </button>
                 );
@@ -390,6 +394,7 @@ export function AgentSettingsView({
                       onClick={() => change({ openaiApi: entry.id })}
                       type="button"
                     >
+                      <Glass kind="button" />
                       {entry.label}
                     </button>
                   ))}
