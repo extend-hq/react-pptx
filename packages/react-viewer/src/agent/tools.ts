@@ -1,3 +1,5 @@
+import { matchesSchema } from './schema';
+import { nativeFields, nativeHelp, nativeNames } from './native-ops';
 import { errorResult, textResult, type AgentTool, type JsonSchema } from './tool';
 import { findInPptx, readPptx } from './read';
 import type { PptxAgentSession, PptxPackageEdit } from './session';
@@ -47,9 +49,11 @@ const editSchema = object(
       type: 'array',
       items: object(
         {
+          ...nativeFields,
           op: {
             type: 'string',
             enum: [
+              ...nativeNames,
               'replaceText',
               'setText',
               'insertAtOffset',
@@ -120,38 +124,6 @@ const editSchema = object(
   ['revision', 'ops'],
 );
 
-function matchesSchema(schema: JsonSchema, value: unknown): boolean {
-  if (schema.enum && !schema.enum.includes(value)) return false;
-  if ('const' in schema && schema.const !== value) return false;
-  if (schema.anyOf && !schema.anyOf.some((s) => matchesSchema(s, value))) return false;
-  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
-  if (
-    !types.some(
-      (t) =>
-        t === undefined ||
-        (t === 'integer'
-          ? Number.isSafeInteger(value)
-          : t === 'array'
-            ? Array.isArray(value)
-            : t === 'null'
-              ? value === null
-              : t === 'object'
-                ? !!value && typeof value === 'object' && !Array.isArray(value)
-                : typeof value === t),
-    )
-  )
-    return false;
-  if (Array.isArray(value))
-    return !schema.items || value.every((v) => matchesSchema(schema.items!, v));
-  if (!value || typeof value !== 'object') return true;
-  if (schema.required?.some((k) => !Object.hasOwn(value, k))) return false;
-  return Object.entries(value).every(([k, v]) =>
-    schema.properties && Object.hasOwn(schema.properties, k)
-      ? matchesSchema(schema.properties[k]!, v)
-      : schema.additionalProperties !== false,
-  );
-}
-
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Expected an object.');
@@ -217,7 +189,7 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
   }
   add(
     'pptx_read',
-    'Read slides, shape and table paragraphs, bounds in EMUs, and speaker notes. Use outline for slide names, slide to inspect one slide, and from to continue the same read.',
+    'Read slides, paragraphs, tables, charts, object links, bounds in EMUs and speaker notes. A slide-specific read includes design and placeholder IDs. Use outline for slide names, slide to inspect one slide, and from to continue the same read.',
     object({ slide: integer, from: string, outline: { type: 'boolean' } }),
     true,
     (input) => {
@@ -249,8 +221,9 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
       'pptx_edit',
       'Apply ops at the latest revision. By default any error aborts the batch. onRefusal=skip keeps valid operations. Put revision first and text or replace last. ' +
         'Paragraph block edits include setText(text), replaceText(find, replace, optional 1-based occurrence), insertAtOffset(offset in UTF-16, expectedText, text), setTextStyle(style with bold, italic, underline, strike, fontFamily, fontSizePt, hex color and optional find and occurrence outside style), setParagraphStyle(style with align, bullet, level), insertParagraphs(position, paragraphs) and deleteParagraph. ' +
-        'Use object block for setBounds(bounds), setShapeStyle(fill or stroke), and deleteObject (top-level shapes). alignObjects(blocks, align, relativeTo) or distributeObjects(blocks, axis) work in one coordinate space. Bounds use integer EMUs, 914400 per inch. ' +
-        'Use 1-based slide for addTextBox(bounds, text), addShape(preset, bounds, optional fill and stroke as hex RGB or none, optional text), setSpeakerNotes(text), duplicateSlide, deleteSlide or moveSlide(to). Both new shapes and text boxes accept a text style. addSlide appends with optional layoutFrom. Send slide and paragraph insertions, moves or deletions individually, then read again.',
+        'Use object block for setBounds(bounds), setShapeStyle(fill or stroke), and deleteObject (top-level shapes, connectors, pictures, tables or charts). alignObjects(blocks, align, relativeTo) or distributeObjects(blocks, axis) work in one coordinate space. Bounds use integer EMUs, 914400 per inch. ' +
+        'Use 1-based slide for addTextBox(bounds, text), addShape(preset, bounds, optional fill and stroke as hex RGB or none, optional text), setSpeakerNotes(text), duplicateSlide, deleteSlide or moveSlide(to). Both new shapes and text boxes accept a text style. addSlide appends with optional layoutFrom. Send slide and paragraph insertions, moves or deletions individually, then read again. ' +
+        nativeHelp,
       editSchema,
       false,
       async (input, turnId) => {

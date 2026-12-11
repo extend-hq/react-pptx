@@ -37,7 +37,7 @@ export function setFill(parent: Element, color: string) {
     ) ?? null,
   );
 }
-function formatProperties(props: Element, style: PptxTextStyle) {
+export function formatProperties(props: Element, style: PptxTextStyle) {
   if (style.bold !== undefined) props.setAttribute('b', style.bold ? '1' : '0');
   if (style.italic !== undefined) props.setAttribute('i', style.italic ? '1' : '0');
   if (style.underline !== undefined) props.setAttribute('u', style.underline ? 'sng' : 'none');
@@ -58,9 +58,10 @@ export function formatText(
   p: Element,
   style: PptxTextStyle,
   range?: { start: number; end: number },
+  editRun?: (props: Element) => void,
 ) {
   let offset = 0;
-  if (!range) {
+  if (!range && !editRun) {
     const props = child(p, 'endParaRPr') ?? make(p, 'endParaRPr');
     if (!props.parentNode) p.appendChild(props);
     formatProperties(props, style);
@@ -86,7 +87,8 @@ export function formatText(
     if (start || end < text.length) child(run, 't')!.textContent = text.slice(start, end);
     const props = child(run, 'rPr') ?? make(run, 'rPr');
     if (!props.parentNode) run.insertBefore(props, run.firstChild);
-    formatProperties(props, style);
+    if (editRun) editRun(props);
+    else formatProperties(props, style);
   }
 }
 export function formatParagraph(p: Element, style: PptxParagraphStyle) {

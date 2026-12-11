@@ -281,3 +281,67 @@ test('Clippy receives quoted context, adds shapes and can undo an earlier turn i
   await expect(canvas.getByText('First shape', { exact: true })).toBeVisible();
   await expect(undo).toHaveCount(2);
 });
+
+test('Clippy reviews native chart and table edits individually', async ({ page }) => {
+  let calls = 0;
+  const bounds = { x: 500000, y: 1000000, width: 4600000, height: 1800000 };
+  await page.route('**/test-provider/v1/chat/completions', async (route) => {
+    const calling = calls++ === 0;
+    const input = {
+      revision: 0,
+      ops: [
+        {
+          op: 'addChart',
+          slide: 1,
+          bounds,
+          chartType: 'column',
+          categories: ['Spring', 'Fall'],
+          series: [{ name: 'Enrollment', values: [10, 15] }],
+        },
+        {
+          op: 'addTable',
+          slide: 1,
+          bounds,
+          rows: [
+            ['Term', 'Enrollment'],
+            ['Spring cohort', '10'],
+          ],
+        },
+      ],
+    };
+    const delta = calling
+      ? {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'chart-table',
+              type: 'function',
+              function: { name: 'pptx_edit', arguments: JSON.stringify(input) },
+            },
+          ],
+        }
+      : { role: 'assistant', content: 'Review both edits.' };
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: chunk(delta, null) + chunk({}, calling ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n',
+    });
+  });
+  const panel = await openAssistant(page);
+  await panel.getByRole('button', { name: 'Propose edits' }).click();
+  await panel
+    .getByRole('textbox', { name: 'Message the assistant' })
+    .fill('Add a chart and a table');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  const review = panel.getByRole('region', { name: 'Proposed edits' });
+  await expect(review).toContainText('Add chart');
+  await expect(review).toContainText('Spring cohort');
+  await review.getByRole('checkbox', { name: /Include edit 1/ }).click();
+  await review.getByRole('button', { name: 'Accept selected (1)', exact: true }).click();
+  await expect(panel).toContainText('Accepted 1 of 2 edits');
+  const value = page.locator('.slide-canvas').getByText('Spring cohort', { exact: true });
+  await expect(value.first()).toBeVisible();
+  await page.getByRole('button', { name: 'Close agent' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(value).toHaveCount(0);
+});

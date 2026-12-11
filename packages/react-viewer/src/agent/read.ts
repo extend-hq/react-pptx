@@ -18,6 +18,7 @@ export interface PptxBlock {
     bullet?: boolean;
     level?: number;
     runs: {
+      hyperlink?: string;
       start: number;
       length: number;
       bold?: boolean;
@@ -29,6 +30,29 @@ export interface PptxBlock {
       color?: string;
     }[];
   };
+  layoutId?: string;
+  masterId?: string;
+  transition?: string;
+  animated?: boolean;
+  cell?: {
+    row: number;
+    column: number;
+    rowSpan: number;
+    columnSpan: number;
+    fill?: string;
+    vertical?: string;
+  };
+  hyperlink?: string;
+  crop?: Extract<SlideNode, { type: 'image' }>['crop'];
+  chart?: {
+    type: string;
+    title?: string;
+    series: Extract<SlideNode, { type: 'chart' }>['series'];
+    truncated: boolean;
+  };
+  table?: { rows: number; columns: number };
+  connector?: { start?: string; end?: string };
+  children?: string[];
   preset?: string;
   fill?: string;
   stroke?: string;
@@ -68,6 +92,10 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
         id: slideId,
         slide: number,
         kind: 'slide',
+        ...(slide.layoutId ? { layoutId: slide.layoutId } : {}),
+        ...(slide.masterId ? { masterId: slide.masterId } : {}),
+        ...(slide.transition?.effect ? { transition: slide.transition.effect.kind } : {}),
+        ...(slide.timing ? { animated: true } : {}),
         text:
           slide.name ||
           slide.nodes
@@ -111,6 +139,41 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
           id,
           slide: number,
           kind: node.type,
+          ...(node.hyperlink ? { hyperlink: node.hyperlink } : {}),
+          ...(node.type === 'image' && node.crop ? { crop: node.crop } : {}),
+          ...(node.type === 'group'
+            ? { children: node.children.map((e, i) => pptxObjectId(slide, e, path + '.' + i)) }
+            : {}),
+          ...(node.type === 'chart'
+            ? {
+                chart: {
+                  type: node.chartType,
+                  ...(node.title ? { title: node.title } : {}),
+                  series: node.series.slice(0, 25).map((s) => ({
+                    ...s,
+                    values: s.values.slice(0, 100),
+                    ...(s.categories ? { categories: s.categories.slice(0, 100) } : {}),
+                  })),
+                  truncated:
+                    node.series.length > 25 || node.series.some((s) => s.values.length > 100),
+                },
+              }
+            : {}),
+          ...(node.type === 'table'
+            ? { table: { rows: node.rows.length, columns: node.rows[0]?.length ?? 0 } }
+            : {}),
+          ...(node.editing?.connector
+            ? {
+                connector: {
+                  ...(node.editing.connector.start
+                    ? { start: slideId + '/o' + node.editing.connector.start.shapeId }
+                    : {}),
+                  ...(node.editing.connector.end
+                    ? { end: slideId + '/o' + node.editing.connector.end.shapeId }
+                    : {}),
+                },
+              }
+            : {}),
           ...(node.type === 'shape' && node.geometry.preset
             ? { preset: node.geometry.preset }
             : {}),
@@ -127,6 +190,7 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
         values.forEach((p, idx) => {
           let offset = 0;
           const cellId = cell ? '/r' + (cell.row + 1) + 'c' + (cell.column + 1) : '';
+          const tc = cell && node.type === 'table' ? node.rows[cell.row]?.[cell.column] : undefined;
           add({
             node,
             path,
@@ -135,6 +199,18 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
               id: id + cellId + '/p' + (idx + 1),
               slide: number,
               kind: 'paragraph',
+              ...(tc && cell
+                ? {
+                    cell: {
+                      row: cell.row + 1,
+                      column: cell.column + 1,
+                      rowSpan: tc.rowSpan ?? 1,
+                      columnSpan: tc.colSpan ?? 1,
+                      ...(tc.fill?.type === 'solid' ? { fill: tc.fill.color.value } : {}),
+                      ...(tc.verticalAlignment ? { vertical: tc.verticalAlignment } : {}),
+                    },
+                  }
+                : {}),
               style: {
                 align: p.alignment,
                 bullet: !!p.bullet,
@@ -144,6 +220,7 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
                   const start = offset;
                   offset += run.text.length;
                   return {
+                    ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
                     start,
                     length: run.text.length,
                     ...(bold !== undefined ? { bold } : {}),
@@ -239,7 +316,45 @@ export function readPptx(model: PresentationDocument, options: PptxReadOptions =
       offset = 0;
     }
   }
+  const current = slide ? model.slides[slide - 1] : undefined;
+  const layout = current && model.layouts.find((l) => l.id === current.layoutId);
+  const master = current && model.masters.find((m) => m.id === current.masterId);
+  const theme = master && model.themes.find((t) => t.id === master.themeId);
+  const placeholders = (nodes: SlideNode[]) =>
+    nodes.flatMap((node) =>
+      node.type === 'shape' && node.placeholderType && node.sourceId
+        ? [
+            {
+              placeholder: Number(node.sourceId),
+              type: node.placeholderType,
+              name: node.name,
+              bounds: node.transform,
+            },
+          ]
+        : [],
+    );
   return {
+    ...(current && !outline
+      ? {
+          design: {
+            layouts: model.layouts
+              .slice(0, 100)
+              .map((l) => ({ id: l.id, name: l.name, masterId: l.masterId })),
+            layoutPlaceholders: placeholders(layout?.nodes ?? []),
+            masterPlaceholders: placeholders(master?.nodes ?? []),
+            ...(theme
+              ? {
+                  theme: {
+                    name: theme.name,
+                    colors: theme.colors,
+                    majorFont: theme.majorFonts?.latin,
+                    minorFont: theme.minorFonts?.latin,
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
     size: model.size,
     totalSlides: model.slides.length,
     blocks,

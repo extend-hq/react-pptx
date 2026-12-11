@@ -37,6 +37,9 @@ async function replaySelection(
 ) {
   const created = new Map<string, string>();
   const shifted = new Map<string, number>();
+  const changedTables = new Set<string>();
+  const reassigned = new Set<string>();
+  const addedPlaceholders = new Set<string>();
   let offset = 0;
   for (const batch of batches) {
     const slides = session.getModel().slides.map(pptxSlideId);
@@ -45,6 +48,11 @@ async function replaySelection(
       .filter(({ index }) => included.has(index));
     batch.edits.forEach((edit, i) => {
       if (included.has(offset + i)) return;
+      const op = edit.operation;
+      if (/^(insertTable|deleteTable|mergeTable|splitTable)/.test(op.op))
+        changedTables.add(edit.block);
+      if (op.op === 'setSlideLayout') reassigned.add(edit.block);
+      if (op.op === 'addPlaceholder') addedPlaceholders.add(op.scope);
       if (edit.operation.op === 'deleteParagraph' || edit.operation.op === 'insertParagraphs') {
         const path = edit.block.slice(0, edit.block.lastIndexOf('/p'));
         const start = Number(edit.block.slice(path.length + 2));
@@ -63,6 +71,7 @@ async function replaySelection(
     const ops = selected.map(({ edit, index }): PptxOp => {
       const op = edit.operation;
       const resolve = (id: string) => {
+        if (changedTables.has(id.split('/r')[0]!)) throw dependency(index);
         const path = id.slice(0, id.lastIndexOf('/p'));
         if (Number(id.slice(path.length + 2)) >= (shifted.get(path) ?? Infinity))
           throw dependency(index);
@@ -82,6 +91,34 @@ async function replaySelection(
         return number;
       };
       if (op.op === 'extension') throw dependency(index);
+      if (
+        reassigned.has(edit.block) &&
+        ['setLayout', 'setMaster', 'setTheme', 'setPlaceholder', 'addPlaceholder'].includes(op.op)
+      )
+        throw dependency(index);
+      if (op.op === 'setPlaceholder' && addedPlaceholders.has(op.scope)) throw dependency(index);
+      if (op.op === 'setHyperlink' && op.targetSlide !== undefined)
+        return { ...op, block: resolve(op.block), targetSlide: slide(op.targetSlide) };
+      if (op.op === 'setAnimations')
+        return {
+          ...op,
+          slide: slide(op.slide),
+          animations: op.animations.map((e) => ({ ...e, block: resolve(e.block) })),
+        };
+      if (op.op === 'setConnector')
+        return { ...op, block: resolve(op.block), blocks: op.blocks.map(resolve) };
+      if (op.op === 'addImage')
+        return {
+          ...op,
+          slide: slide(op.slide),
+          ...(op.sourceBlock ? { sourceBlock: resolve(op.sourceBlock) } : {}),
+        };
+      if (op.op === 'replaceImage')
+        return {
+          ...op,
+          block: resolve(op.block),
+          ...(op.sourceBlock ? { sourceBlock: resolve(op.sourceBlock) } : {}),
+        };
       if ('blocks' in op) return { ...op, blocks: op.blocks.map(resolve) };
       if ('slide' in op && op.op !== 'moveSlide') return { ...op, slide: slide(op.slide) };
       if (op.op === 'addSlide')

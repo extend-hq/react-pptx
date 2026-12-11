@@ -66,6 +66,10 @@ function mergeElement(base: Element, desired: Element, current: Element): void {
     base.tagName !== desired.tagName
   )
     conflict();
+  const shapeIds = (el: Element) =>
+    Array.from(el.getElementsByTagNameNS(PRESENTATION, 'cNvPr'), (node) => node.getAttribute('id'));
+  const slideShapes =
+    base.localName === 'sld' ? new Set([...shapeIds(base), ...shapeIds(current)]) : undefined;
   const from = children(base),
     to = children(desired),
     live = children(current);
@@ -99,6 +103,16 @@ function mergeElement(base: Element, desired: Element, current: Element): void {
     const copy = current.ownerDocument!.importNode(node, true) as Element;
     current.insertBefore(copy, next);
     next = copy;
+  }
+  if (slideShapes) {
+    for (const id of shapeIds(current)) slideShapes.delete(id);
+    if (slideShapes.size)
+      for (const node of current.getElementsByTagNameNS('*', '*')) {
+        const ref = ['stCxn', 'endCxn'].includes(node.localName ?? '')
+          ? node.getAttribute('id')
+          : node.getAttribute('spid');
+        if (ref && slideShapes.has(ref)) conflict();
+      }
   }
   if (
     current.localName === 'sldIdLst' &&

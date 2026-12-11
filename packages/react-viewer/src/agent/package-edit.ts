@@ -1,3 +1,6 @@
+import type { NativePatch } from './native-ops';
+import { DeckXml, removeUnusedLinks } from './deck-xml';
+import { editNative } from './native-edit';
 import { strFromU8, strToU8, unzip, zip, unzipSync, zipSync } from 'fflate/browser';
 import { XMLSerializer, type Element, type Document } from '@xmldom/xmldom';
 import type { ObjectLocks, Rect, SlideNode } from '@extend-ai/react-pptx-model';
@@ -17,6 +20,7 @@ import {
   type SlideOrderPatch,
   DRAWING,
   PRESENTATION,
+  officeRel,
 } from './slide-order';
 
 export type ObjectEdit = {
@@ -40,6 +44,7 @@ type ObjectPatch = ObjectEdit & {
 };
 type NewShape = Extract<PptxOp, { op: 'addTextBox' | 'addShape' }> & { text: string };
 export type SlidePatch =
+  | NativePatch
   | ObjectPatch
   | SlideOrderPatch
   | {
@@ -228,7 +233,10 @@ function patchObject(xml: Document, edit: ObjectPatch) {
   if (edit.remove) {
     if (locks.noMove || locks.noResize || locks.noTextEdit)
       throw new Error('This shape is locked.');
-    if (object.localName !== 'sp' || object.parentElement?.localName !== 'spTree')
+    if (
+      !['sp', 'cxnSp', 'pic', 'graphicFrame'].includes(object.localName!) ||
+      object.parentElement?.localName !== 'spTree'
+    )
       throw new Error('Unsupported shape deletion.');
     if (
       Array.from(xml.getElementsByTagNameNS('*', '*')).some(
@@ -239,8 +247,11 @@ function patchObject(xml: Document, edit: ObjectPatch) {
       )
     )
       throw new Error('This shape is referenced by a connector or animation.');
+    const links = new Set<string>();
+    for (const el of object.getElementsByTagNameNS('*', '*'))
+      for (const attr of el.attributes) if (attr.namespaceURI === officeRel) links.add(attr.value);
     object.parentNode!.removeChild(object);
-    return;
+    return links;
   }
   if (edit.paragraph || edit.text) {
     const textEdit = edit.paragraph ?? edit.text!;
@@ -374,6 +385,7 @@ function appendShape(xml: Document, edit: NewShape, minimum: number) {
     if (edit.style) formatText(run.parentElement!, edit.style);
   }
   tree.insertBefore(shape, child(tree, PRESENTATION, 'extLst') ?? null);
+  return nextId;
 }
 
 export async function unpack(bytes: Uint8Array) {
@@ -405,6 +417,12 @@ export async function patchPackage(
   for (const plan of edits) {
     try {
       for (const edit of plan.patches) {
+        if ('native' in edit) {
+          editNative(
+            new DeckXml(parts, documents, edit, plan.change!, deletedIds.get(edit.part) ?? 0),
+          );
+          continue;
+        }
         if ('order' in edit) {
           patchSlideOrder(parts, documents, edit);
           continue;
@@ -416,14 +434,17 @@ export async function patchPackage(
           xml = parseXml(strFromU8(parts[part]));
           documents.set(part, xml);
         }
-        if ('addShape' in edit) appendShape(xml, edit.addShape, deletedIds.get(part) ?? 0);
-        else {
+        if ('addShape' in edit) {
+          const id = appendShape(xml, edit.addShape, deletedIds.get(part) ?? 0);
+          if (plan.change) plan.change.block += '/o' + id;
+        } else {
           if (edit.remove)
             deletedIds.set(
               part,
               Math.max(deletedIds.get(part) ?? 0, Number(edit.node.sourceId) || 0),
             );
-          patchObject(xml, edit);
+          const links = patchObject(xml, edit);
+          if (links?.size) removeUnusedLinks(parts, documents, part, xml.documentElement!, links);
         }
       }
     } catch (error) {

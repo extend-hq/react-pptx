@@ -20,3 +20,4 @@ export type { ObjectEdit } from './package-edit';
 export { setWasmSource } from '../wasm';
 export * from './extension';
 export * from './view';
+export type { PptxNativeOp, PptxCrop, PptxAnimation, PptxChartSeries } from './native-ops';

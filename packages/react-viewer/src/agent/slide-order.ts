@@ -3,9 +3,9 @@ import { strFromU8 } from 'fflate/browser';
 
 export const PRESENTATION = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 export const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-const officeRel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+export const officeRel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const packageRel = 'http://schemas.openxmlformats.org/package/2006/relationships';
-const contentTypes = 'http://schemas.openxmlformats.org/package/2006/content-types';
+export const contentTypes = 'http://schemas.openxmlformats.org/package/2006/content-types';
 
 export type SlideOrderPatch =
   | { order: 'move'; slide: number; to: number }
@@ -21,25 +21,26 @@ export function parseXml(source: string) {
   }).parseFromString(source, 'application/xml');
 }
 
-const relPart = (part: string) => part.replace(/(^|\/)([^/]+)$/, '$1_rels/$2.rels');
+export const relPart = (part: string) => part.replace(/(^|\/)([^/]+)$/, '$1_rels/$2.rels');
 function resolvePart(from: string, target: string) {
   const url = new URL(target, 'https://package.invalid/' + from);
   if (url.origin !== 'https://package.invalid' || url.search || url.hash)
     throw new Error('Invalid package relationship.');
   return decodeURIComponent(url.pathname.slice(1));
 }
-const absolute = (target: string) => '/' + target.split('/').map(encodeURIComponent).join('/');
-const newRels = () => parseXml('<Relationships xmlns="' + packageRel + '"/>');
-const relationships = (xml: Document) =>
+export const absolute = (target: string) =>
+  '/' + target.split('/').map(encodeURIComponent).join('/');
+export const newRels = () => parseXml('<Relationships xmlns="' + packageRel + '"/>');
+export const relationships = (xml: Document) =>
   Array.from(xml.getElementsByTagNameNS(packageRel, 'Relationship'));
-function related(xml: Document, type: string) {
+export function related(xml: Document, type: string) {
   return relationships(xml).find(
     (r) =>
       r.getAttribute('Type') === officeRel + '/' + type &&
       r.getAttribute('TargetMode') !== 'External',
   );
 }
-function targetOf(from: string, rel?: Element) {
+export function targetOf(from: string, rel?: Element) {
   const target = rel?.getAttribute('Target');
   if (!target || rel?.getAttribute('TargetMode') === 'External')
     throw new Error('Missing internal relationship.');
@@ -52,7 +53,7 @@ export function* internalTargets(path: string, xml: Document) {
       yield targetOf(from, r);
   }
 }
-function addRel(xml: Document, type: string, target: string) {
+export function addRel(xml: Document, type: string, target: string) {
   const ids = new Set(relationships(xml).map((r) => r.getAttribute('Id')));
   let n = 1;
   while (ids.has('rId' + n)) n++;

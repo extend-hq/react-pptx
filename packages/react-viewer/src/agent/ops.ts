@@ -1,3 +1,4 @@
+import { isNative, planNative, type PptxNativeOp } from './native-ops';
 import type { PresentationDocument, Rect, TextParagraph } from '@extend-ai/react-pptx-model';
 import { indexPptxBlocks, pptxSlideId, type PptxTarget } from './read';
 import type { SlidePatch } from './package-edit';
@@ -35,6 +36,7 @@ export interface PptxBlockTarget {
   occurrence?: number;
 }
 export type PptxOp =
+  | PptxNativeOp
   | { op: 'setText'; block: string; text: string }
   | { op: 'replaceText'; block: string; find: string; replace: string; occurrence?: number }
   | { op: 'insertAtOffset'; block: string; offset: number; expectedText: string; text: string }
@@ -124,7 +126,7 @@ export function refusal(index: number, op: PptxOp, cause: unknown): PptxOpError 
 }
 
 const coordKeys = ['x', 'y', 'width', 'height'] as const;
-function validBounds(value: Rect) {
+export function validBounds(value: Rect) {
   if (
     !value ||
     !coordKeys.every((k) => Number.isSafeInteger(value[k])) ||
@@ -133,15 +135,15 @@ function validBounds(value: Rect) {
   )
     throw new Error('Bounds require integer EMUs and a positive width and height.');
 }
-function textValue(value: unknown): string {
+export function textValue(value: unknown): string {
   if (typeof value !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value))
     throw new Error('Expected valid slide text.');
   return value.replace(/\r\n?/g, '\n');
 }
-function color(value: unknown) {
+export function color(value: unknown) {
   return typeof value === 'string' && /^#?[0-9a-f]{6}$/i.test(value);
 }
-function validateStyle(style: PptxTextStyle | PptxParagraphStyle, paragraph = false) {
+export function validateStyle(style: PptxTextStyle | PptxParagraphStyle, paragraph = false) {
   if (!style || typeof style !== 'object' || !Object.keys(style).length)
     throw new Error('Supply style properties.');
   for (const [key, value] of Object.entries(style)) {
@@ -216,6 +218,7 @@ export function planPptxOps(
   function one(op: PptxOp, at: number): PlannedEdit {
     if (!op || typeof op !== 'object' || typeof op.op !== 'string')
       throw new Error('Invalid edit.');
+    if (isNative(op)) return planNative(op, model, at, ops.length, removed);
     const patches: SlidePatch[] = [];
     const unchanged = { index: at, patches };
     function change(
@@ -429,11 +432,22 @@ export function planPptxOps(
       );
     }
     if (op.op === 'deleteObject') {
-      if (paragraph || entry.path?.includes('.') || node.type !== 'shape')
-        throw new Error('Choose a top-level shape to delete.');
+      if (
+        paragraph ||
+        entry.path?.includes('.') ||
+        !['shape', 'image', 'table', 'chart'].includes(node.type) ||
+        (node.type === 'image' && (node.ink || node.model3d))
+      )
+        throw new Error('Choose a top-level shape, connector, picture, table or chart to delete.');
       patches.push({ node, remove: true });
       removed.add(block.id);
-      return change(block.id, 'Delete shape · ' + label, block.text, '', 'removed');
+      return change(
+        block.id,
+        'Delete ' + (node.editing?.kind === 'connector' ? 'connector' : node.type) + ' · ' + label,
+        block.text,
+        '',
+        'removed',
+      );
     }
     if (!paragraph) throw new Error('Choose a paragraph for text editing.');
     const before = texts.get(block.id) ?? block.text;

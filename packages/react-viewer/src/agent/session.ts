@@ -1,3 +1,4 @@
+import type { PptxTarget } from './read';
 import { parsePresentation } from '../parse';
 import type { PresentationDocument } from '@extend-ai/react-pptx-model';
 import { mergePackages } from './merge';
@@ -35,6 +36,28 @@ export interface PptxChangeEvent {
 export function diffPptxBlocks(previous: PresentationDocument, model: PresentationDocument) {
   const before = indexPptxBlocks(previous),
     after = indexPptxBlocks(model);
+  function changedParts<T extends { id: string }>(old: T[], next: T[]) {
+    const byId = new Map(next.map((part) => [part.id, part]));
+    return new Set(
+      old
+        .filter((part) => JSON.stringify(part) !== JSON.stringify(byId.get(part.id)))
+        .map((part) => part.id),
+    );
+  }
+  const themes = changedParts(previous.themes, model.themes);
+  const masters = changedParts(previous.masters, model.masters);
+  const layouts = changedParts(previous.layouts, model.layouts);
+  for (const m of previous.masters) if (m.themeId && themes.has(m.themeId)) masters.add(m.id);
+  const designChanged = (block: PptxTarget['block']) => {
+    const old = previous.slides[block.slide - 1]!,
+      slide = model.slides[block.slide - 1];
+    return (
+      !!(old.layoutId && layouts.has(old.layoutId)) ||
+      !!(old.masterId && masters.has(old.masterId)) ||
+      old.timing?.sourceXml !== slide?.timing?.sourceXml ||
+      old.transition?.sourceXml !== slide?.transition?.sourceXml
+    );
+  };
   const created: string[] = [],
     removed: string[] = [],
     changed: string[] = [];
@@ -43,6 +66,7 @@ export function diffPptxBlocks(previous: PresentationDocument, model: Presentati
     if (!now) removed.push(id);
     else if (
       JSON.stringify(entry.block) !== JSON.stringify(now.block) ||
+      (entry.block.kind === 'slide' && designChanged(entry.block)) ||
       (entry.paragraph &&
         JSON.stringify(targetParagraph(entry)) !== JSON.stringify(targetParagraph(now))) ||
       (!entry.paragraph && entry.node?.editing?.sourceXml !== now.node?.editing?.sourceXml)
@@ -253,21 +277,27 @@ export class PptxAgentSession {
           this.check(options);
           const parsed = await parsePresentation(bytes);
           const oldBlocks = indexPptxBlocks(this.getModel());
-          const created = [...indexPptxBlocks(parsed.document).values()].filter(
-            (entry) => entry.block.kind === 'shape' && !oldBlocks.has(entry.block.id),
-          );
+          const updated = indexPptxBlocks(parsed.document);
           for (const change of changes) {
             const op = change.operation;
             if (op.op === 'addSlide' || op.op === 'duplicateSlide') {
               const slide = parsed.document.slides.find((s) => !oldBlocks.has(pptxSlideId(s)));
               if (!slide) throw new Error('The slide could not be created.');
               change.block = pptxSlideId(slide);
-            } else if (op.op === 'addTextBox' || op.op === 'addShape') {
-              const at = created.findIndex((entry) =>
-                entry.block.id.startsWith(change.block + '/'),
-              );
-              if (at < 0) throw new Error('The shape could not be created.');
-              change.block = created.splice(at, 1)[0]!.block.id;
+            } else if (
+              change.change === 'created' &&
+              [
+                'addTextBox',
+                'addShape',
+                'addImage',
+                'addChart',
+                'addTable',
+                'addConnector',
+                'groupObjects',
+              ].includes(op.op) &&
+              !updated.get(change.block)?.node
+            ) {
+              throw new Error('The new object could not be read.');
             }
           }
           this.commit({ bytes, parsed }, options);
