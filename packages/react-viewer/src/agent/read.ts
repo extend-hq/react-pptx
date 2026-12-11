@@ -1,0 +1,203 @@
+import type {
+  PresentationDocument,
+  PresentationSlide,
+  Rect,
+  SlideNode,
+  TextParagraph,
+} from '@extend-ai/react-pptx-model';
+
+export interface PptxBlock {
+  id: string;
+  slide: number;
+  kind: SlideNode['type'] | 'paragraph' | 'note' | 'slide';
+  text: string;
+  bounds?: Rect;
+  editable: boolean;
+}
+
+export interface PptxTarget {
+  block: PptxBlock;
+  path?: string;
+  node?: SlideNode;
+  paragraph?: { index: number; row?: number; column?: number };
+}
+
+const indexes = new WeakMap<PresentationDocument, Map<string, PptxTarget>>();
+
+export function pptxSlideId(slide: PresentationSlide): string {
+  return slide.sourcePart ? encodeURIComponent(slide.sourcePart) : slide.id;
+}
+export function pptxObjectId(slide: PresentationSlide, node: SlideNode, path: string): string {
+  const id =
+    node.sourceId && node.sourcePart === slide.sourcePart
+      ? 'o' + encodeURIComponent(node.sourceId)
+      : 'v' + path;
+  return pptxSlideId(slide) + '/' + id;
+}
+
+export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string, PptxTarget> {
+  const cached = indexes.get(model);
+  if (cached) return cached;
+  const index = new Map<string, PptxTarget>();
+  const add = (target: PptxTarget) => index.set(target.block.id, target);
+  model.slides.forEach((slide, i) => {
+    const number = i + 1;
+    const slideId = pptxSlideId(slide);
+    const writable = model.format === 'pptx';
+    add({
+      block: {
+        id: slideId,
+        slide: number,
+        kind: 'slide',
+        text:
+          slide.name ||
+          slide.nodes
+            .flatMap((node) =>
+              node.type === 'shape' && node.sourcePart === slide.sourcePart
+                ? (node.paragraphs?.map((p) =>
+                    p.runs
+                      .map((r) => r.text)
+                      .join('')
+                      .trim(),
+                  ) ?? [])
+                : [],
+            )
+            .find(Boolean)
+            ?.slice(0, 160) ||
+          '',
+        editable: writable && !!slide.sourcePart,
+      },
+    });
+    const visit = (node: SlideNode, path: string, parentLocked: boolean) => {
+      const id = pptxObjectId(slide, node, path);
+      const locks = node.editing?.locks;
+      const own =
+        writable &&
+        !!node.sourceId &&
+        !!node.sourcePart &&
+        node.sourcePart === slide.sourcePart &&
+        node.type !== 'unknown' &&
+        node.editing?.kind !== 'contentPart' &&
+        !parentLocked &&
+        !locks?.noSelection;
+      const { x, y, width, height } = node.transform;
+      const label =
+        node.type === 'chart'
+          ? [node.title, ...node.series.map((s) => s.name)].filter(Boolean).join(' · ')
+          : node.altText;
+      add({
+        node,
+        path,
+        block: {
+          id,
+          slide: number,
+          kind: node.type,
+          text: [node.name, label].filter(Boolean).join(' · '),
+          bounds: { x, y, width, height },
+          editable: own && !(locks?.noMove && locks?.noResize),
+        },
+      });
+      const paragraphs = (values: TextParagraph[], cell?: { row: number; column: number }) =>
+        values.forEach((p, idx) => {
+          const cellId = cell ? '/r' + (cell.row + 1) + 'c' + (cell.column + 1) : '';
+          add({
+            node,
+            path,
+            paragraph: { index: idx, ...cell },
+            block: {
+              id: id + cellId + '/p' + (idx + 1),
+              slide: number,
+              kind: 'paragraph',
+              text: p.runs.map((r) => r.text).join(''),
+              editable: own && !locks?.noTextEdit && !p.runs.some((run) => run.math || run.field),
+            },
+          });
+        });
+      if (node.type === 'shape') paragraphs(node.paragraphs ?? []);
+      if (node.type === 'table')
+        node.rows.forEach((row, r) =>
+          row.forEach((cell, c) => {
+            if (!cell.merge?.horizontal && !cell.merge?.vertical)
+              paragraphs(cell.paragraphs, { row: r, column: c });
+          }),
+        );
+      if (node.type === 'group')
+        node.children.forEach((n, j) => visit(n, path + '.' + j, !own || !!locks?.noDrilldown));
+    };
+    slide.nodes.forEach((node, j) => visit(node, String(j), false));
+    slide.notes?.forEach((note, n) =>
+      add({
+        block: {
+          id: slideId + '/note' + (n + 1),
+          slide: number,
+          kind: 'note',
+          text: note.text,
+          editable: false,
+        },
+      }),
+    );
+  });
+  indexes.set(model, index);
+  return index;
+}
+
+export interface PptxReadOptions {
+  slide?: number;
+  outline?: boolean;
+  from?: string;
+  limit?: number;
+}
+
+export function readPptx(model: PresentationDocument, options: PptxReadOptions = {}) {
+  const { slide, outline, from = '0:0', limit = 24000 } = options;
+  if (slide !== undefined && (!Number.isInteger(slide) || slide < 1 || slide > model.slides.length))
+    throw new Error('Slide number out of range.');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100000)
+    throw new Error('Invalid read limit.');
+  if (!/^\d+:\d+$/.test(from)) throw new Error('Invalid read cursor.');
+  const entries = [...indexPptxBlocks(model).values()].filter(
+    ({ block }) =>
+      (slide === undefined || slide === block.slide) && (!outline || block.kind === 'slide'),
+  );
+  const blocks: PptxBlock[] = [];
+  let [row, offset] = from.split(':').map(Number) as [number, number];
+  if (row > entries.length || offset > (entries[row]?.block.text.length ?? 0))
+    throw new Error('Invalid read cursor.');
+  let left = limit;
+  while (row < entries.length && left > 0 && blocks.length < 100) {
+    const block = entries[row]!.block;
+    const text = block.text.slice(offset, offset + left);
+    blocks.push({ ...block, text });
+    offset += text.length;
+    left -= Math.max(1, text.length);
+    if (offset === block.text.length) {
+      row++;
+      offset = 0;
+    }
+  }
+  return {
+    size: model.size,
+    totalSlides: model.slides.length,
+    blocks,
+    next: row < entries.length ? row + ':' + offset : null,
+  };
+}
+
+export function findInPptx(model: PresentationDocument, query: string, caseSensitive = false) {
+  if (!query) throw new Error('Enter text to find.');
+  const matches: Array<{ block: string; slide: number; snippet: string }> = [];
+  const needle = caseSensitive ? query : query.toLowerCase();
+  let total = 0;
+  for (const { block } of indexPptxBlocks(model).values()) {
+    const offset = (caseSensitive ? block.text : block.text.toLowerCase()).indexOf(needle);
+    if (offset < 0) continue;
+    total++;
+    if (matches.length < 100)
+      matches.push({
+        block: block.id,
+        slide: block.slide,
+        snippet: block.text.slice(Math.max(0, offset - 40), offset + 160),
+      });
+  }
+  return { total, matches };
+}

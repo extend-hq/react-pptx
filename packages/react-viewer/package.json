@@ -20,7 +20,11 @@
     },
     "./pptx_wasm_bg.wasm": "./dist/pptx_wasm_bg.wasm",
     "./styles.css": "./dist/index.css",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./agent": {
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.js"
+    }
   },
   "files": [
     "dist",
@@ -57,7 +61,9 @@
     "react-dom": "^19.1.0",
     "tsup": "^8.5.0",
     "typescript": "^5.8.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "fflate": "0.8.3",
+    "@xmldom/xmldom": "^0.9.8"
   },
   "publishConfig": {
     "access": "public"

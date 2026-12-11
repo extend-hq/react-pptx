@@ -1,5 +1,8 @@
-import { strFromU8, strToU8, unzip, zip } from 'fflate';
+import { strFromU8, strToU8, unzip, zip, unzipSync, zipSync } from 'fflate/browser';
+import { XMLSerializer, type Element, type Document } from '@xmldom/xmldom';
 import type { ObjectLocks, Rect, SlideNode } from '@extend-ai/react-pptx-model';
+
+import { parseXml, patchSlideOrder, type SlideOrderPatch } from './slide-order';
 
 const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const PRESENTATION = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -8,8 +11,16 @@ export type ObjectEdit = {
   node: SlideNode;
   bounds?: Rect;
   text?: { paragraphs: { text: string; sourceIndex?: number }[]; row?: number; column?: number };
-  paragraph?: { index: number; text: string; row?: number; column?: number };
+  paragraph?: { index: number; text: string; expectedText?: string; row?: number; column?: number };
 };
+
+export type SlidePatch =
+  | ObjectEdit
+  | SlideOrderPatch
+  | {
+      part: string;
+      addTextBox: { text: string; bounds: Rect };
+    };
 
 function children(element: Element, namespace: string, name: string) {
   return Array.from(element.children).filter(
@@ -22,12 +33,13 @@ function child(element: Element, namespace: string, name: string) {
 }
 
 function drawingElement(parent: Element, name: string) {
-  return parent.ownerDocument.createElementNS(DRAWING, `a:${name}`);
+  return parent.ownerDocument!.createElementNS(DRAWING, `a:${name}`);
 }
 
 function replaceParagraphText(paragraph: Element, text: string) {
   const runs = Array.from(paragraph.children).filter(
-    (element) => element.namespaceURI === DRAWING && ['r', 'br', 'fld'].includes(element.localName),
+    (element) =>
+      element.namespaceURI === DRAWING && ['r', 'br', 'fld'].includes(element.localName ?? ''),
   );
   const textOf = (element: Element) =>
     element.localName === 'br' ? '\n' : (child(element, DRAWING, 't')?.textContent ?? '');
@@ -69,14 +81,16 @@ function replaceParagraphText(paragraph: Element, text: string) {
       if (index) inserted.push(drawingElement(paragraph, 'br'));
       if (!line) return;
       const run = drawingElement(paragraph, 'r');
-      if (style) run.append(style.cloneNode(true));
+      if (style) run.appendChild(style.cloneNode(true));
       const content = drawingElement(paragraph, 't');
       content.textContent = line;
-      run.append(content);
+      run.appendChild(content);
       inserted.push(run);
     });
-  const anchor = runs.at(-1)?.nextSibling ?? child(paragraph, DRAWING, 'endParaRPr') ?? null;
-  for (const run of runs) run.remove();
+  const anchor = runs.length
+    ? runs.at(-1)!.nextSibling
+    : (child(paragraph, DRAWING, 'endParaRPr') ?? null);
+  for (const run of runs) paragraph.removeChild(run);
   for (const run of [...before, ...inserted, ...after]) paragraph.insertBefore(run, anchor);
 }
 
@@ -94,7 +108,7 @@ function replaceBounds(object: Element, node: SlideNode, bounds: Rect) {
   const namespace = frame ? PRESENTATION : DRAWING;
   let transform = child(properties, namespace, 'xfrm');
   if (!transform) {
-    transform = object.ownerDocument.createElementNS(namespace, frame ? 'p:xfrm' : 'a:xfrm');
+    transform = object.ownerDocument!.createElementNS(namespace, frame ? 'p:xfrm' : 'a:xfrm');
     const anchor = frame ? (child(properties, DRAWING, 'graphic') ?? null) : properties.firstChild;
     properties.insertBefore(transform, anchor);
     if (node.transform.rotation)
@@ -110,7 +124,7 @@ function replaceBounds(object: Element, node: SlideNode, bounds: Rect) {
   }
   if (!ext) {
     ext = drawingElement(transform, 'ext');
-    off.after(ext);
+    transform.insertBefore(ext, off.nextSibling);
   }
   off.setAttribute('x', String(Math.round(bounds.x)));
   off.setAttribute('y', String(Math.round(bounds.y)));
@@ -122,13 +136,13 @@ function replaceBounds(object: Element, node: SlideNode, bounds: Rect) {
       const value = drawingElement(transform, 'chOff');
       value.setAttribute('x', String(coordinate.x));
       value.setAttribute('y', String(coordinate.y));
-      transform.append(value);
+      transform.appendChild(value);
     }
     if (!child(transform, DRAWING, 'chExt')) {
       const value = drawingElement(transform, 'chExt');
       value.setAttribute('cx', String(coordinate.width));
       value.setAttribute('cy', String(coordinate.height));
-      transform.append(value);
+      transform.appendChild(value);
     }
   }
   if (node.type === 'table') {
@@ -149,17 +163,8 @@ function replaceBounds(object: Element, node: SlideNode, bounds: Rect) {
   }
 }
 
-export async function editPptx(bytes: Uint8Array, edit: ObjectEdit): Promise<Uint8Array> {
+function patchObject(xml: Document, edit: ObjectEdit) {
   const { node } = edit;
-  if (!node.sourcePart || !node.sourceId) throw new Error('This object cannot be edited.');
-  const parts = await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
-    unzip(bytes, (error, result) => (error ? reject(error) : resolve(result)));
-  });
-  const part = parts[node.sourcePart];
-  if (!part) throw new Error('The original slide could not be found.');
-  const xml = new DOMParser().parseFromString(strFromU8(part), 'application/xml');
-  if (xml.getElementsByTagName('parsererror').length)
-    throw new Error('The slide contains invalid XML.');
   const identifiers = Array.from(xml.getElementsByTagNameNS(PRESENTATION, 'cNvPr')).filter(
     (element) => element.getAttribute('id') === node.sourceId,
   );
@@ -167,10 +172,10 @@ export async function editPptx(bytes: Uint8Array, edit: ObjectEdit): Promise<Uin
   if (!object) throw new Error('The original object could not be found.');
   const locks: ObjectLocks = { ...node.editing?.locks };
   const nonVisual = Array.from(object.children).find((element) =>
-    element.localName.startsWith('nv'),
+    element.localName?.startsWith('nv'),
   );
   for (const element of nonVisual?.getElementsByTagNameNS(DRAWING, '*') ?? []) {
-    if (!element.localName.endsWith('Locks')) continue;
+    if (!element.localName?.endsWith('Locks')) continue;
     for (const attribute of element.attributes) {
       if (attribute.value === '1' || attribute.value === 'true')
         locks[attribute.localName as keyof ObjectLocks] = true;
@@ -200,11 +205,34 @@ export async function editPptx(bytes: Uint8Array, edit: ObjectEdit): Promise<Uin
         replaceParagraphText(paragraph, text.replace(/\r\n?/g, '\n'));
         return paragraph;
       });
-      for (const paragraph of paragraphs) paragraph.remove();
-      body.append(...replacements);
+      for (const paragraph of paragraphs) body.removeChild(paragraph);
+      for (const replacement of replacements) body.appendChild(replacement);
     } else if (edit.paragraph) {
       const paragraph = paragraphs[edit.paragraph.index];
       if (!paragraph) throw new Error('This text cannot be edited.');
+      if (edit.paragraph.expectedText !== undefined) {
+        const runs = Array.from(paragraph.children).filter(
+          (element) =>
+            element.namespaceURI === DRAWING &&
+            ['r', 'br', 'fld'].includes(element.localName ?? ''),
+        );
+        const original = runs
+          .map((run) =>
+            run.localName === 'br' ? '\n' : (child(run, DRAWING, 't')?.textContent ?? ''),
+          )
+          .join('');
+        if (original !== edit.paragraph.expectedText)
+          throw new Error('The paragraph changed. Read it again.');
+        if (
+          Array.from(paragraph.children).some(
+            (element) =>
+              element.namespaceURI !== DRAWING ||
+              !['pPr', 'r', 'br', 'endParaRPr'].includes(element.localName ?? ''),
+          )
+        ) {
+          throw new Error('This paragraph contains protected content.');
+        }
+      }
       replaceParagraphText(paragraph, edit.paragraph.text.replace(/\r\n?/g, '\n'));
     }
   }
@@ -222,7 +250,81 @@ export async function editPptx(bytes: Uint8Array, edit: ObjectEdit): Promise<Uin
       throw new Error('This object must keep its proportions.');
     replaceBounds(object, node, b);
   }
-  parts[node.sourcePart] = strToU8(new XMLSerializer().serializeToString(xml));
+}
+
+function appendTextBox(xml: Document, text: string, bounds: Rect) {
+  const tree = xml.getElementsByTagNameNS(PRESENTATION, 'spTree')[0];
+  if (!tree) throw new Error('The slide has no shape tree.');
+  const ids = Array.from(xml.getElementsByTagNameNS(PRESENTATION, 'cNvPr'));
+  const nextId =
+    ids.reduce((max, element) => Math.max(max, Number(element.getAttribute('id')) || 0), 0) + 1;
+  const shape = xml.createElementNS(PRESENTATION, 'p:sp');
+  const append = (
+    parent: Element,
+    namespace: string,
+    name: string,
+    attrs: Record<string, string> = {},
+  ) => {
+    const element = xml.createElementNS(namespace, name);
+    for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+    parent.appendChild(element);
+    return element;
+  };
+  const nv = append(shape, PRESENTATION, 'p:nvSpPr');
+  append(nv, PRESENTATION, 'p:cNvPr', { id: String(nextId), name: 'Text Box ' + nextId });
+  append(nv, PRESENTATION, 'p:cNvSpPr', { txBox: '1' });
+  append(nv, PRESENTATION, 'p:nvPr');
+  const props = append(shape, PRESENTATION, 'p:spPr');
+  const transform = append(props, DRAWING, 'a:xfrm');
+  append(transform, DRAWING, 'a:off', { x: String(bounds.x), y: String(bounds.y) });
+  append(transform, DRAWING, 'a:ext', { cx: String(bounds.width), cy: String(bounds.height) });
+  append(append(props, DRAWING, 'a:prstGeom', { prst: 'rect' }), DRAWING, 'a:avLst');
+  append(props, DRAWING, 'a:noFill');
+  const body = append(shape, PRESENTATION, 'p:txBody');
+  append(body, DRAWING, 'a:bodyPr');
+  append(body, DRAWING, 'a:lstStyle');
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const run = append(append(body, DRAWING, 'a:p'), DRAWING, 'a:r');
+    append(run, DRAWING, 'a:t').textContent = line;
+  }
+  tree.insertBefore(shape, child(tree, PRESENTATION, 'extLst') ?? null);
+}
+
+export async function patchPackage(bytes: Uint8Array, edits: SlidePatch[]): Promise<Uint8Array> {
+  let expanded = 0;
+  const options = {
+    filter: ({ originalSize }: { originalSize: number }) => {
+      expanded += originalSize;
+      if (expanded > 512 * 1024 * 1024)
+        throw new Error('Presentation exceeds the editing size limit.');
+      return true;
+    },
+  };
+  const parts =
+    typeof Worker === 'undefined'
+      ? unzipSync(bytes, options)
+      : await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
+          unzip(bytes, options, (error, result) => (error ? reject(error) : resolve(result)));
+        });
+  const documents = new Map<string, Document>();
+  for (const edit of edits) {
+    if ('order' in edit) {
+      patchSlideOrder(parts, documents, edit);
+      continue;
+    }
+    const part = 'part' in edit ? edit.part : edit.node.sourcePart;
+    if (!part || !parts[part]) throw new Error('The original slide could not be found.');
+    let xml = documents.get(part);
+    if (!xml) {
+      xml = parseXml(strFromU8(parts[part]));
+      documents.set(part, xml);
+    }
+    if ('addTextBox' in edit) appendTextBox(xml, edit.addTextBox.text, edit.addTextBox.bounds);
+    else patchObject(xml, edit);
+  }
+  for (const [part, xml] of documents)
+    parts[part] = strToU8(new XMLSerializer().serializeToString(xml));
+  if (typeof Worker === 'undefined') return zipSync(parts, { level: 6 });
   return new Promise((resolve, reject) => {
     zip(parts, { level: 6 }, (error, result) => (error ? reject(error) : resolve(result)));
   });

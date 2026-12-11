@@ -6,7 +6,6 @@ import {
   setWasmSource,
   type ParsedPresentation,
   type PresentationSearchResult,
-  type PresentationSource,
   type PptxViewerController,
   type ViewerMode,
   type ViewerZoomLevel,
@@ -43,6 +42,10 @@ import {
 import { useTheme } from 'next-themes';
 import { BlockInspector } from '@/BlockInspector';
 import { ObjectEditor } from '@/ObjectEditor';
+import { AgentToggle } from '@/agent/agent-toggle';
+import { AgentPanel } from '@/agent/agent-panel';
+import type { AgentKeys } from '@/agent/settings';
+import { indexPptxBlocks, type PptxAgentSession } from '@extend-ai/react-pptx/agent';
 import { usePptxEditing } from '@/lib/use-pptx-editing';
 import {
   RibbonButton,
@@ -189,15 +192,17 @@ function usePlayground() {
 /*                                  Title bar                                 */
 /* -------------------------------------------------------------------------- */
 
-function TitleBar() {
-  const {
-    downloadOriginal,
-    fileName,
-    openFilePicker,
-    parsed,
-    readOnly,
-    editingReady,
-  } = usePlayground();
+function TitleBar({
+  session,
+  agentOpen,
+  setAgentOpen,
+}: {
+  session: PptxAgentSession | undefined;
+  agentOpen: boolean;
+  setAgentOpen(open: boolean): void;
+}) {
+  const { downloadOriginal, fileName, openFilePicker, parsed, readOnly, editingReady } =
+    usePlayground();
   const { resolvedTheme, setTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
   const titleButton = 'h-7 text-[13px] font-normal sm:h-7';
@@ -220,6 +225,7 @@ function TitleBar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
+        {session && <AgentToggle store={session} open={agentOpen} onOpenChange={setAgentOpen} />}
         <Button className={titleButton} onClick={openFilePicker} size="sm" variant="ghost">
           <FolderOpen />
           Open
@@ -1019,7 +1025,9 @@ export function App() {
     name: DEFAULT_SAMPLE.file,
     source: DEFAULT_SAMPLE.source,
   });
-  const [source, setSource] = React.useState<PresentationSource>(DEFAULT_SAMPLE.source);
+  const [agentOpen, setAgentOpen] = React.useState(false);
+  const [keys, setKeys] = React.useState<AgentKeys>({ openai: '', anthropic: '', google: '' });
+  const [selectedBlock, setSelectedBlock] = React.useState<string>();
   const [mode, setMode] = React.useState<ViewerMode>('slide');
   const [zoom, setZoom] = React.useState<ViewerZoomLevel>('fit-page');
   const [resolvedZoom, setResolvedZoom] = React.useState(100);
@@ -1037,42 +1045,64 @@ export function App() {
   const [dragging, setDragging] = React.useState(false);
   const [parsed, setParsed] = React.useState<ParsedPresentation | null>(null);
   const [readOnly, setReadOnly] = React.useState(false);
-  const pendingEditRenderRef = React.useRef<(() => void) | null>(null);
-  const finishEditRender = React.useCallback(() => {
-    pendingEditRenderRef.current?.();
-    pendingEditRenderRef.current = null;
-  }, []);
-  const applyEditedPresentation = React.useCallback(
-    (next: ParsedPresentation) =>
-      new Promise<void>((resolve) => {
-        pendingEditRenderRef.current?.();
-        pendingEditRenderRef.current = resolve;
-        setSource(next);
-      }),
-    [],
-  );
-  const editing = usePptxEditing(opened, applyEditedPresentation);
-  React.useEffect(() => finishEditRender, [finishEditRender]);
+  const editing = usePptxEditing(opened, {
+    isReadOnly: () => readOnly || presenting,
+    view: {
+      getSelection: () => selectedBlock,
+      getContext: () => {
+        const selected = window.getSelection();
+        const text =
+          selected?.anchorNode && blockRootRef.current?.contains(selected.anchorNode)
+            ? selected.toString().slice(0, 2000)
+            : '';
+        return [
+          'Current slide ' + (slide + 1),
+          selectedBlock && 'Selected object ' + selectedBlock,
+          text && 'Selected text: ' + JSON.stringify(text),
+        ]
+          .filter(Boolean)
+          .join('. ');
+      },
+      reveal: (id) => {
+        const target = parsed && indexPptxBlocks(parsed.document).get(id);
+        const controller = viewer.controller;
+        if (!target || !controller) return false;
+        void Promise.resolve(controller.goToSlide(target.block.slide - 1)).then(() =>
+          requestAnimationFrame(() => {
+            const surface = blockRootRef.current?.querySelector(
+              '[data-rpv-slide-index="' + (target.block.slide - 1) + '"]',
+            );
+            const node =
+              target.path === undefined
+                ? surface
+                : surface?.querySelector('[data-rpv-node-path="' + target.path + '"]');
+            node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            node?.animate(
+              [{ outline: '3px solid var(--brand)' }, { outline: '3px solid transparent' }],
+              { duration: 1200 },
+            );
+          }),
+        );
+        return true;
+      },
+    },
+  });
   // Only PowerPoint packages can be edited and saved; every other format is view only.
   const viewOnly = !!parsed && parsed.document.format !== 'pptx';
 
-  const open = React.useCallback(
-    (next: OpenedFile, cacheBust = false) => {
-      finishEditRender();
-      setParsed(null);
-      setSlideCount(0);
-      setSlide(0);
-      setSearchValue('');
-      setActiveResult(null);
-      setOpened(next);
-      setSource(
-        typeof next.source === 'string' && cacheBust
-          ? `${next.source}?t=${Date.now()}`
-          : next.source,
-      );
-    },
-    [finishEditRender],
-  );
+  const open = React.useCallback((next: OpenedFile, cacheBust = false) => {
+    setSelectedBlock(undefined);
+    setParsed(null);
+    setSlideCount(0);
+    setSlide(0);
+    setSearchValue('');
+    setActiveResult(null);
+    setOpened(
+      typeof next.source === 'string' && cacheBust
+        ? { ...next, source: next.source + '?t=' + Date.now() }
+        : next,
+    );
+  }, []);
 
   const openFile = React.useCallback(
     (file?: File) => {
@@ -1264,7 +1294,7 @@ export function App() {
           type="file"
         />
 
-        <TitleBar />
+        <TitleBar session={editing.session} agentOpen={agentOpen} setAgentOpen={setAgentOpen} />
         <Ribbon />
 
         {editing.error && (
@@ -1297,32 +1327,37 @@ export function App() {
             data-mode={mode}
           >
             <div ref={blockRootRef} className="h-full min-h-0">
-              <ReactPptxViewer
-                ref={viewer.ref}
-                source={source}
-                mode={mode}
-                zoom={zoom}
-                slideIndex={slide}
-                showDiagnostics={diagnostics && !presenting}
-                showNotes={notesOpen && !presenting}
-                showSlideLabels={slideLabels && !presenting}
-                virtualization={VIRTUALIZATION}
-                searchQuery={search}
-                activeSearchResult={activeResult}
-                onLoad={(next) => {
-                  setParsed(next);
-                  setSlideCount(next.document.slides.length);
-                }}
-                onSlideChange={setSlide}
-                onReady={finishEditRender}
-                onSearchResults={setResults}
-                onZoomChange={(state) => setResolvedZoom(state.resolvedZoom)}
-                onError={(error) => {
-                  finishEditRender();
-                  console.error(error);
-                }}
-                height="100%"
-              />
+              {editing.session && (
+                <ReactPptxViewer
+                  ref={viewer.ref}
+                  source={editing.session.getParsed()}
+                  mode={mode}
+                  zoom={zoom}
+                  slideIndex={slide}
+                  showDiagnostics={diagnostics && !presenting}
+                  showNotes={notesOpen && !presenting}
+                  showSlideLabels={slideLabels && !presenting}
+                  virtualization={VIRTUALIZATION}
+                  searchQuery={search}
+                  activeSearchResult={activeResult}
+                  onLoad={(next) => {
+                    setParsed(next);
+                    setSlideCount(next.document.slides.length);
+                  }}
+                  onSlideChange={setSlide}
+                  onSearchResults={setResults}
+                  onZoomChange={(state) => setResolvedZoom(state.resolvedZoom)}
+                  onError={(error) => {
+                    console.error(error);
+                  }}
+                  height="100%"
+                />
+              )}
+              {!editing.ready && !editing.error && (
+                <div role="status" className="grid h-full place-content-center">
+                  <Spinner />
+                </div>
+              )}
             </div>
           </div>
           <ObjectEditor
@@ -1336,6 +1371,7 @@ export function App() {
             busy={editing.busy}
             revision={editing.revision}
             slideIndex={mode === 'slide' ? slide : undefined}
+            onSelectionChange={setSelectedBlock}
             onEdit={editing.update}
           />
           {blocksOpen && parsed ? (
@@ -1347,6 +1383,17 @@ export function App() {
               onClose={() => setBlocksOpen(false)}
             />
           ) : null}
+          {agentOpen && editing.session && (
+            <AgentPanel
+              store={editing.session}
+              keys={keys}
+              onKeyChange={(provider, key) =>
+                setKeys((previous) => ({ ...previous, [provider]: key }))
+              }
+              readOnly={readOnly || viewOnly || presenting}
+              onClose={() => setAgentOpen(false)}
+            />
+          )}
         </main>
 
         <StatusBar />

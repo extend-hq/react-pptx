@@ -1,0 +1,101 @@
+import { expect, test } from '@playwright/test';
+
+test('Clippy proposes a slide edit through the configured harness and shares undo with the editor', async ({
+  page,
+}) => {
+  const title = 'Reviewed slide heading';
+  let calls = 0;
+  await page.route('**/test-provider/v1/chat/completions', async (route) => {
+    const payload = route.request().postDataJSON();
+    expect(payload.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual([
+      'pptx_read',
+      'pptx_find',
+      'pptx_edit',
+    ]);
+    const responses = payload.messages.filter((m: { role: string }) => m.role === 'tool');
+    let delta: Record<string, unknown>;
+    if (responses.length < 2) {
+      const read = responses.length ? JSON.parse(responses[0].content) : undefined;
+      const name = read ? 'pptx_edit' : 'pptx_read';
+      const input = read
+        ? {
+            revision: read.revision,
+            ops: [
+              {
+                op: 'addTextBox',
+                slide: 1,
+                text: title,
+                bounds: { x: 200000, y: 200000, width: 3400000, height: 450000 },
+              },
+            ],
+          }
+        : { slide: 1 };
+      delta = {
+        role: 'assistant',
+        tool_calls: [
+          {
+            index: 0,
+            id: 'call-' + responses.length,
+            type: 'function',
+            function: { name, arguments: JSON.stringify(input) },
+          },
+        ],
+      };
+    } else {
+      expect(JSON.parse(responses[1].content).proposed).toBe(true);
+      delta = { role: 'assistant', content: 'The slide edit is ready to review.' };
+    }
+    calls++;
+    const chunk = (value: unknown, reason: string | null) =>
+      'data: ' +
+      JSON.stringify({
+        id: 'response',
+        object: 'chat.completion.chunk',
+        model: 'local',
+        choices: [{ index: 0, delta: value, finish_reason: reason }],
+      }) +
+      '\n\n';
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body:
+        chunk(delta, null) +
+        chunk({}, responses.length < 2 ? 'tool_calls' : 'stop') +
+        'data: [DONE]\n\n',
+    });
+  });
+
+  await page.goto('/');
+  await page
+    .locator('input[type=file]')
+    .setInputFiles('tests/fixtures/generated/viewer-smoke.pptx');
+  await expect(page.getByRole('contentinfo')).toContainText('Slide 1 of 2');
+  await page.getByRole('button', { name: 'Open agent' }).click();
+  const panel = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await expect(panel.locator('[data-clippy-sprite] > div')).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(panel.locator('[data-clippy-first-frame]')).toBeVisible();
+  await panel.getByRole('button', { name: 'Settings', exact: true }).click();
+  await panel.getByRole('button', { name: /OpenAI SDK/ }).click();
+  await panel.getByRole('button', { name: 'Advanced' }).click();
+  await panel
+    .getByRole('textbox', { name: 'API address' })
+    .fill(new URL('/test-provider/v1', page.url()).href);
+  await panel.getByRole('button', { name: 'Done', exact: true }).click();
+  await panel.getByRole('button', { name: 'Propose edits' }).click();
+  await panel
+    .getByRole('textbox', { name: 'Message the assistant' })
+    .fill('Add a heading on this slide');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  const preview = panel.getByRole('region', { name: 'Proposed edits' });
+  await expect(preview).toContainText(title);
+  const slide = page.locator('.slide-canvas');
+  await expect(slide.getByText(title, { exact: true })).toHaveCount(0);
+  await preview.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(slide.getByText(title, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close agent' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(slide.getByText(title, { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(slide.getByText(title, { exact: true })).toBeVisible();
+  expect(calls).toBe(3);
+});

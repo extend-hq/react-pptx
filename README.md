@@ -25,7 +25,7 @@ export function Deck({ file }: { file: File }) {
 
 `source` also accepts URLs, buffers and parsed presentations. `parsePresentation`, `PptxViewerController` and `createPptxThumbnailRenderer` support custom integrations. WASM loads lazily; set a custom source before parsing with `setWasmSource`. Vanilla apps use `createPptxViewer` from `@extend-ai/react-pptx/vanilla` and call `destroy()` on teardown.
 
-[Full API](packages/react-viewer/README.md) · [Vanilla API](packages/react-viewer/README.md#vanilla-javascript)
+[Full API](packages/react-viewer/README.md) · [Agent SDK](packages/react-viewer/README.md#agent-sdk) · [Vanilla API](packages/react-viewer/README.md#vanilla-javascript)
 
 ## Development
 

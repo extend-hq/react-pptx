@@ -64,6 +64,23 @@ export default defineConfig([
   },
   {
     ...shared,
+    entry: { agent: 'src/agent/index.ts' },
+    platform: 'browser',
+    noExternal: ['fflate/browser', '@xmldom/xmldom'],
+    esbuildPlugins: [
+      {
+        name: 'agent-shared-parser',
+        setup(build) {
+          build.onResolve({ filter: /^\.\.\/(?:wasm|parse)$/ }, () => ({
+            path: './internal.js',
+            external: true,
+          }));
+        },
+      },
+    ],
+  },
+  {
+    ...shared,
     // The vanilla entry runs the same viewer component on a bundled Preact, so
     // it needs neither React nor JSX from the host application.
     entry: { vanilla: 'src/vanilla.tsx' },

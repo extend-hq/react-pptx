@@ -26,6 +26,48 @@ during SSR is safe.
 Unknown or degraded content is surfaced through `onWarning` and `showDiagnostics` rather
 than silently removed.
 
+## Agent SDK
+
+Import `@extend-ai/react-pptx/agent` in a browser or Node process. A session owns the current PPTX bytes, parsed model and undo history. Supply the tool definitions to your harness, include the kit's instructions in its system prompt, and dispatch calls through the same kit.
+
+```ts
+import {
+  openPptxSession, createPptxAgent, listAgentTools, callAgentTool,
+} from '@extend-ai/react-pptx/agent';
+
+const session = await openPptxSession(bytes);
+const kit = createPptxAgent(session, { edits: 'propose' });
+const { tools } = listAgentTools(kit.tools);
+const system = kit.instructions;
+
+async function runTool(name: string, input: unknown, turnId: string) {
+  return callAgentTool(kit.tools, name, input, { turnId });
+}
+```
+
+Each definition has a name, description and JSON Schema. Each result has MCP-style `content`, optional `structuredContent` and an error flag on failure. The SDK has no React or model-provider dependency. In Node, supply the parser bytes once before opening a session.
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { setWasmSource } from '@extend-ai/react-pptx/agent';
+
+setWasmSource(await readFile(new URL(import.meta.resolve('@extend-ai/react-pptx/pptx_wasm_bg.wasm'))));
+```
+
+| Tool | PowerPoint behavior |
+| --- | --- |
+| `pptx_read` | Read a slide, the outline, or the deck in order. Results include slide size, object bounds, paragraph and cell targets, and speaker notes. Continue a bounded read with `next` as `from`. |
+| `pptx_find` | Search for text and return matching block IDs, excerpts and slide numbers. |
+| `pptx_edit` | Replace a quote or set paragraph text, change object bounds, add a text box, append a slide using an existing layout, or move a slide. Pass the revision from the latest read or edit. Bounds use integer EMUs (914,400 per inch). |
+
+Edits apply as a batch. A refused edit leaves the saved deck and undo history intact. Slides are numbered from one. Read again after changing slide order. Masters, layouts, speaker notes and protected text are available for inspection where represented in the slide model. PPT and OpenDocument sessions expose read and find.
+
+Choose `edits: 'apply'` for direct edits, `'propose'` for a draft the user can review, or `'off'` for a read-only tool list. In proposal mode subsequent reads see the draft. Call `kit.getProposal()?.getEdits()` for before/after values, then `accept()` or `discard()`. Acceptance checks that the live session still matches the proposal's starting revision. The revision is an in-memory concurrency check. The exported PowerPoint file contains ordinary slide edits.
+
+Consecutive direct calls with the same turn ID undo together. Use `session.undo()`, `session.redo()`, and `await session.exportBytes()` to save. To attach an editor, construct a session with `createPptxSession(bytes, parsed, { view, isReadOnly })`, subscribe to changes, and render `session.getParsed()`. The optional view supplies current slide or selection context to the harness. Close the session when the presentation is replaced.
+
+The playground's **Open agent** button opens Clippy. Choose a harness and provider in **Settings**. Provider keys stay in page memory. Requests, including tool results, go to the configured provider or custom API address.
+
 ## Vanilla JavaScript
 
 Use `@extend-ai/react-pptx/vanilla` to mount the viewer in an existing element without React or JSX. The entry runs the same viewer component on a bundled Preact renderer and creates a `div` in the regular DOM, so application styles and focus behavior continue to apply. It needs a browser bundler such as Vite.
