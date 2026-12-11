@@ -93,23 +93,7 @@ test('Clippy proposes a slide edit through the configured harness and shares und
     });
   });
 
-  await page.goto('/');
-  await page
-    .locator('input[type=file]')
-    .setInputFiles('tests/fixtures/generated/viewer-smoke.pptx');
-  await expect(page.getByRole('contentinfo')).toContainText('Slide 1 of 2');
-  await page.getByRole('button', { name: 'Open agent' }).click();
-  const panel = page.getByRole('complementary', { name: 'Assistant', exact: true });
-  await expect(panel.locator('[data-clippy-sprite] > div')).toBeVisible();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(panel.locator('[data-clippy-first-frame]')).toBeVisible();
-  await panel.getByRole('button', { name: 'Settings', exact: true }).click();
-  await panel.getByRole('button', { name: /OpenAI SDK/ }).click();
-  await panel.getByRole('button', { name: 'Advanced' }).click();
-  await panel
-    .getByRole('textbox', { name: 'API address' })
-    .fill(new URL('/test-provider/v1', page.url()).href);
-  await panel.getByRole('button', { name: 'Done', exact: true }).click();
+  const panel = await openAssistant(page);
   await panel.getByRole('button', { name: 'Propose edits' }).click();
   await panel
     .getByRole('textbox', { name: 'Message the assistant' })
@@ -223,3 +207,77 @@ for (const stop of [false, true]) {
     },
   );
 }
+
+test('Clippy receives quoted context, adds shapes and can undo an earlier turn independently', async ({
+  page,
+}) => {
+  let round = 0;
+  let context = '';
+  await page.route('**/test-provider/v1/chat/completions', async (route) => {
+    const { messages } = route.request().postDataJSON();
+    if (round === 0) context = JSON.stringify(messages);
+    const turn = Math.floor(round / 2);
+    const calling = round++ % 2 === 0;
+    const input = {
+      revision: turn,
+      ops: [
+        {
+          op: 'addShape',
+          slide: 1,
+          preset: 'roundRect',
+          fill: '244173',
+          bounds: { x: 250000, y: 250000 + turn * 750000, width: 5000000, height: 600000 },
+          text: turn === 0 ? 'First shape' : 'Second shape',
+        },
+      ],
+    };
+    const delta = calling
+      ? {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'shape-' + turn,
+              type: 'function',
+              function: { name: 'pptx_edit', arguments: JSON.stringify(input) },
+            },
+          ],
+        }
+      : { role: 'assistant', content: 'Finished turn ' + turn };
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: chunk(delta, null) + chunk({}, calling ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n',
+    });
+  });
+  const panel = await openAssistant(page);
+  const canvas = page.locator('.slide-canvas');
+  await canvas
+    .locator('[data-rpv-source-start]')
+    .filter({ hasText: 'deterministic' })
+    .first()
+    .evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      el.dispatchEvent(new Event('keyup', { bubbles: true }));
+    });
+  for (const turn of [0, 1]) {
+    await panel.getByRole('textbox', { name: 'Message the assistant' }).fill('Add shape ' + turn);
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(panel).toContainText('Finished turn ' + turn);
+  }
+  expect(context).toContain('visibleBlocks');
+  expect(context).toContain('deterministic');
+  expect(context).toContain('occurrence');
+  await expect(canvas.getByText('First shape', { exact: true })).toBeVisible();
+  const undo = panel.getByRole('button', { name: 'Undo', exact: true });
+  await expect(undo).toHaveCount(2);
+  await undo.first().click();
+  await expect(canvas.getByText('First shape', { exact: true })).toHaveCount(0);
+  await expect(canvas.getByText('Second shape', { exact: true })).toBeVisible();
+  await page.getByLabel('Undo', { exact: true }).click();
+  await expect(canvas.getByText('First shape', { exact: true })).toBeVisible();
+  await expect(undo).toHaveCount(2);
+});

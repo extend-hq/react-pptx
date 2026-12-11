@@ -44,6 +44,11 @@ export function usePptxEditing(opened: { source: string | File }, options: PptxS
             getContext: () => latest.current.view?.getContext(),
             getSelection: () => latest.current.view?.getSelection?.(),
             reveal: (id) => latest.current.view?.reveal(id) ?? false,
+            revealTarget: (target) =>
+              latest.current.view?.revealTarget?.(target) ??
+              latest.current.view?.reveal(target.block) ??
+              false,
+            select: (target) => latest.current.view?.select?.(target) ?? false,
           },
         });
         current.subscribe(refresh);

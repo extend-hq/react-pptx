@@ -135,7 +135,7 @@ export interface AgentChat {
   stop(): void;
   /** Forgets the conversation. The document stays as it is. */
   reset(): void;
-  /** Undoes a turn when it is the most recent edit. */
+  /** Reverts a turn while preserving independent changes made later. */
   revert(messageId: string): Promise<void>;
   /** Scrolls a block into view. */
   reveal(block: string): boolean;
@@ -234,7 +234,9 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     }
     state = {
       messages: messages.map((m) =>
-        m.role === 'assistant' ? { ...m, canUndo: store.canUndo(m.turnId) } : m,
+        m.role === 'assistant'
+          ? { ...m, canUndo: store.canRevert(m.turnId), reverted: store.wasReverted(m.turnId) }
+          : m,
       ),
       running: running !== undefined,
       writing: running?.stream?.getWriting() ?? [],
@@ -465,6 +467,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
         edits: turn.readOnly ? 'off' : turn.proposeEdits ? 'propose' : 'apply',
         signal: controller.signal,
         streaming: turn.streamEdits ?? true,
+        animateWords: !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
       });
       const note = kit.getContext();
       const contextText = [...decisions, note].filter(Boolean).join('\n');
@@ -604,7 +607,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       const message = messages.find((m) => m.id === messageId);
       if (message?.role !== 'assistant' || store.isReadOnly()) return;
       try {
-        if (await store.undo(message.turnId)) replace(messageId, (m) => ({ ...m, reverted: true }));
+        await store.revert(message.turnId);
       } catch (error) {
         replace(messageId, (m) => ({ ...m, error: describeFailure(error), status: 'failed' }));
       }

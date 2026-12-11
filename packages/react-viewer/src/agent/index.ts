@@ -3,7 +3,20 @@ export * from './read';
 export * from './session';
 export * from './tools';
 export * from './proposal';
-export type { PptxOp, PptxChange, PptxApplyResult } from './ops';
+export {
+  PptxEditError,
+  locateQuote,
+  type PptxOp,
+  type PptxChange,
+  type PptxApplyResult,
+  type PptxRefusalMode,
+  type PptxOpError,
+  type PptxOpResult,
+  type PptxBlockTarget,
+  type PptxTextStyle,
+  type PptxParagraphStyle,
+} from './ops';
 export type { ObjectEdit } from './package-edit';
 export { setWasmSource } from '../wasm';
 export * from './extension';
+export * from './view';

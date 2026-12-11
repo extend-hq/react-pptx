@@ -46,7 +46,14 @@ import { AgentToggle } from '@/agent/agent-toggle';
 import { useAgentPreview } from '@/agent/use-agent-chat';
 import { AgentPanel } from '@/agent/agent-panel';
 import type { AgentKeys } from '@/agent/settings';
-import { indexPptxBlocks, type PptxAgentSession } from '@extend-ai/react-pptx/agent';
+import {
+  getPptxViewContext,
+  revealPptxTarget,
+  indexPptxBlocks,
+  type PptxBlockTarget,
+  type PptxViewContext,
+  type PptxAgentSession,
+} from '@extend-ai/react-pptx/agent';
 import { usePptxEditing } from '@/lib/use-pptx-editing';
 import {
   RibbonButton,
@@ -1046,46 +1053,64 @@ export function App() {
   const [dragging, setDragging] = React.useState(false);
   const [parsed, setParsed] = React.useState<ParsedPresentation | null>(null);
   const [readOnly, setReadOnly] = React.useState(false);
+  const lastSelection = React.useRef<{
+    parsed: ParsedPresentation;
+    slide: number;
+    targets: PptxBlockTarget[];
+  } | null>(null);
+  const context = (): PptxViewContext | undefined => {
+    const root = blockRootRef.current;
+    if (!root || !parsed) return;
+    const result = getPptxViewContext(root, parsed.document, slide + 1, selectedBlock);
+    const last = lastSelection.current;
+    if (result.selection.some((t) => t.find)) {
+      lastSelection.current = { parsed, slide, targets: result.selection };
+    } else if (
+      last?.parsed === parsed &&
+      last.slide === slide &&
+      document.activeElement?.closest('aside[aria-label="Assistant"]')
+    ) {
+      result.selection = last.targets;
+    } else lastSelection.current = null;
+    return result;
+  };
+  React.useEffect(() => {
+    const root = blockRootRef.current;
+    if (!root || !agentOpen) return;
+    const capture = () => {
+      if (root.contains(window.getSelection()?.anchorNode ?? null)) context();
+    };
+    root.addEventListener('pointerup', capture);
+    root.addEventListener('keyup', capture);
+    return () => {
+      root.removeEventListener('pointerup', capture);
+      root.removeEventListener('keyup', capture);
+    };
+  }, [agentOpen, parsed, slide, selectedBlock]);
+  const reveal = (target: PptxBlockTarget, select = false) => {
+    const hit = parsed && indexPptxBlocks(parsed.document).get(target.block);
+    const controller = viewer.controller;
+    if (!hit || !controller || !parsed) return false;
+    if (hit.block.kind === 'note') setNotesOpen(true);
+    void Promise.resolve(controller.goToSlide(hit.block.slide - 1)).then(() =>
+      requestAnimationFrame(() => {
+        const root = blockRootRef.current;
+        if (root) revealPptxTarget(root, parsed.document, target, select);
+      }),
+    );
+    return true;
+  };
   const editing = usePptxEditing(opened, {
     isReadOnly: () => readOnly || presenting,
     view: {
-      getSelection: () => selectedBlock,
-      getContext: () => {
-        const selected = window.getSelection();
-        const text =
-          selected?.anchorNode && blockRootRef.current?.contains(selected.anchorNode)
-            ? selected.toString().slice(0, 2000)
-            : '';
-        return [
-          'Current slide ' + (slide + 1),
-          selectedBlock && 'Selected object ' + selectedBlock,
-          text && 'Selected text: ' + JSON.stringify(text),
-        ]
-          .filter(Boolean)
-          .join('. ');
-      },
-      reveal: (id) => {
-        const target = parsed && indexPptxBlocks(parsed.document).get(id);
-        const controller = viewer.controller;
-        if (!target || !controller) return false;
-        void Promise.resolve(controller.goToSlide(target.block.slide - 1)).then(() =>
-          requestAnimationFrame(() => {
-            const surface = blockRootRef.current?.querySelector(
-              '[data-rpv-slide-index="' + (target.block.slide - 1) + '"]',
-            );
-            const node =
-              target.path === undefined
-                ? surface
-                : surface?.querySelector('[data-rpv-node-path="' + target.path + '"]');
-            node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-            node?.animate(
-              [{ outline: '3px solid var(--brand)' }, { outline: '3px solid transparent' }],
-              { duration: 1200 },
-            );
-          }),
-        );
-        return true;
-      },
+      getContext: context,
+      getSelection: () =>
+        context()
+          ?.selection.map((t) => t.find ?? t.block)
+          .join(' · ') || undefined,
+      reveal: (block) => reveal({ block }),
+      revealTarget: (target) => reveal(target),
+      select: (target) => reveal(target, true),
     },
   });
   const streamed = useAgentPreview(editing.session);

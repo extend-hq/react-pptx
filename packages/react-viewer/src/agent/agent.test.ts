@@ -352,3 +352,301 @@ describe('live presentation edits', () => {
     expect(createPptxAgent(session, { streaming: true, readOnly: true }).stream).toBeUndefined();
   });
 });
+
+describe('presentation editing primitives', () => {
+  const box = (text: string, x = 100000, y = 100000) => ({
+    op: 'addTextBox' as const,
+    slide: 1,
+    text,
+    bounds: { x, y, width: 500000, height: 350000 },
+  });
+  const load = async (session: Awaited<ReturnType<typeof openPptxSession>>) =>
+    openPptxSession(await session.exportBytes());
+  it('round trips a styled shape, quoted text and paragraph operations', async () => {
+    const session = await openPptxSession(bytes);
+    const result = await session.apply([
+      {
+        ...box('Draft report'),
+        op: 'addShape',
+        preset: 'ellipse',
+        fill: '#112233',
+        stroke: '336699',
+        style: { fontSizePt: 20 },
+      },
+    ]);
+    const shape = result.changes[0]!.block;
+    const block = shape + '/p1';
+    await session.apply([{ op: 'setShapeStyle', block: shape, fill: 'AADD44', stroke: 'BA0022' }]);
+    await session.apply([
+      { op: 'insertAtOffset', block, offset: 5, expectedText: 'Draft report', text: ' sales' },
+      {
+        op: 'setTextStyle',
+        block,
+        find: 'sales',
+        style: {
+          bold: true,
+          italic: true,
+          fontSizePt: 22,
+          underline: true,
+          fontFamily: 'Arial',
+          color: '#445566',
+        },
+      },
+      { op: 'setParagraphStyle', block, style: { align: 'center', bullet: true, level: 1 } },
+    ]);
+    await session.apply([
+      {
+        op: 'insertParagraphs',
+        position: 'after',
+        block,
+        paragraphs: ['Detail one', 'Detail two'],
+      },
+    ]);
+    await session.apply([{ op: 'deleteParagraph', block: shape + '/p2' }]);
+    const reopened = await load(session);
+    const blocks = readPptx(reopened.getModel(), { slide: 1 }).blocks;
+    expect(blocks.find((b) => b.id === shape)?.preset).toBe('ellipse');
+    expect(blocks.find((b) => b.id === shape)?.fill).toMatch(/AADD44/i);
+    expect(blocks.find((b) => b.id === shape)?.stroke).toMatch(/BA0022/i);
+    const line = blocks.find((b) => b.id === block)!;
+    expect(line.text).toBe('Draft sales report');
+    expect(line.style).toMatchObject({ align: 'center', level: 1, bullet: true });
+    expect(line.style!.runs.find((r) => r.start === 6)).toMatchObject({
+      bold: true,
+      italic: true,
+      fontSizePt: 22,
+      underline: true,
+      length: 5,
+      fontFamily: 'Arial',
+    });
+    expect(line.style!.runs.find((r) => r.start === 6)?.color).toMatch(/445566/i);
+    expect(blocks.find((b) => b.id === shape + '/p2')?.text).toBe('Detail two');
+    await reopened.apply([{ op: 'deleteObject', block: shape }]);
+    expect(findInPptx((await load(reopened)).getModel(), 'Draft sales report').total).toBe(0);
+  });
+  it('aligns and distributes in EMUs without moving the endpoints', async () => {
+    const session = await openPptxSession(bytes);
+    const added = await session.apply([
+      box('Left', 100000, 600000),
+      box('Center', 800000, 400000),
+      box('Right', 3100000, 1500000),
+    ]);
+    const blocks = added.changes.map((c) => c.block);
+    await session.apply([
+      { op: 'alignObjects', blocks, align: 'top' },
+      { op: 'distributeObjects', blocks, axis: 'horizontal' },
+    ]);
+    const model = (await load(session)).getModel();
+    const bounds = blocks.map((id) => readPptx(model).blocks.find((b) => b.id === id)!.bounds!);
+    expect(bounds.map((b) => b.x)).toEqual([100000, 1600000, 3100000]);
+    expect(bounds.map((b) => b.y)).toEqual([400000, 400000, 400000]);
+    await session.apply([
+      { op: 'alignObjects', blocks: [blocks[0]!], align: 'bottom', relativeTo: 'slide' },
+    ]);
+    expect(readPptx(session.getModel()).blocks.find((b) => b.id === blocks[0])?.bounds?.y).toBe(
+      model.size.heightEmu - 350000,
+    );
+  });
+  it('copies speaker notes independently, creates missing notes and removes deleted parts', async () => {
+    const session = await openPptxSession(bytes);
+    const originalSecond = session.getModel().slides[1]!.notes?.[0]?.text;
+    await session.apply([{ op: 'setSpeakerNotes', slide: 1, text: 'Original notes\nSecond line' }]);
+    await session.apply([{ op: 'duplicateSlide', slide: 1 }]);
+    const duplicate = session.getModel().slides[1]!.sourcePart!;
+    expect(session.getModel().slides[1]?.notes?.[0]?.text).toBe('Original notes\nSecond line');
+    await session.apply([{ op: 'setSpeakerNotes', slide: 2, text: 'Copied notes' }]);
+    await session.apply([{ op: 'addSlide' }]);
+    await session.apply([{ op: 'setSpeakerNotes', slide: 4, text: 'First speaker note' }]);
+    const reopened = await load(session);
+    expect(reopened.getModel().slides.map((s) => s.notes?.[0]?.text)).toMatchObject([
+      'Original notes\nSecond line',
+      'Copied notes',
+      originalSecond,
+      'First speaker note',
+    ]);
+    await reopened.apply([{ op: 'deleteSlide', slide: 2 }]);
+    const saved = await reopened.exportBytes();
+    expect(unzipSync(saved)[duplicate]).toBeUndefined();
+    expect((await openPptxSession(saved)).getModel().slides).toHaveLength(3);
+    await reopened.apply([{ op: 'deleteSlide', slide: 2 }]);
+    await reopened.apply([{ op: 'deleteSlide', slide: 2 }]);
+    await expect(reopened.apply([{ op: 'deleteSlide', slide: 1 }])).rejects.toThrow(/one slide/);
+  });
+  it('reverts the whole turn across intervening user edits', async () => {
+    const session = await openPptxSession(bytes);
+    await session.apply([box('First agent change')], { group: 'two-calls' });
+    await session.apply([box('Manual content')], { origin: 'user' });
+    await session.apply([box('Last agent change')], { group: 'two-calls' });
+    await session.revert('two-calls');
+    const reopened = await load(session);
+    expect(findInPptx(reopened.getModel(), 'agent change').total).toBe(0);
+    expect(findInPptx(reopened.getModel(), 'Manual content').total).toBe(1);
+  });
+
+  it('returns indexed errors, skips only rejected edits and still groups undo', async () => {
+    const session = await openPptxSession(bytes);
+    const kit = createPptxAgent(session);
+    const ops = [
+      box('Accepted A'),
+      { op: 'replaceText', block: 'missing', find: 'a', replace: 'b' },
+      box('Accepted B'),
+    ];
+    const failed = await kit.callTool('pptx_edit', { revision: 0, ops });
+    expect(failed.isError).toBe(true);
+    expect(failed.structuredContent?.refused).toMatchObject([{ index: 1, code: 'invalid_target' }]);
+    expect(session.getRevision()).toBe(0);
+    const good = await kit.callTool('pptx_edit', { revision: 0, ops, onRefusal: 'skip' });
+    expect(good.structuredContent).toMatchObject({
+      changes: 2,
+      results: [{ index: 0 }, { index: 2 }],
+      refused: [{ index: 1 }],
+    });
+    expect(session.getRevision()).toBe(1);
+    expect(await session.undo()).toBe(true);
+    expect(session.canUndo()).toBe(false);
+  });
+  it('rebases and selectively reverts across manual changes to other paragraphs', async () => {
+    const session = await openPptxSession(bytes);
+    const shape = (await session.apply([box('Heading\nBody')])).changes[0]!.block;
+    const title = shape + '/p1',
+      body = shape + '/p2';
+    const edit = (block: string, text: string) => ({ op: 'setText' as const, block, text });
+    const proposal = session.createProposal('turn');
+    await proposal.apply([edit(title, 'Reviewed')]);
+    await session.apply([edit(body, 'First manual change')], { origin: 'user' });
+    await proposal.rebase();
+    expect(findInPptx(proposal.getModel(), 'First manual change').total).toBe(1);
+    await session.apply([edit(body, 'Next manual change')], { origin: 'user' });
+    const events: string[] = [];
+    session.subscribe((event) => {
+      events.push(event.origin);
+      expect(event.touched.length).toBeGreaterThan(0);
+    });
+    await proposal.accept();
+    expect(findInPptx(session.getModel(), 'Next manual change').total).toBe(1);
+    await session.apply([edit(body, 'Last manual change')], { origin: 'user' });
+    expect(await session.revert('turn')).toBe(true);
+    expect(findInPptx(session.getModel(), 'Reviewed').total).toBe(0);
+    expect(findInPptx(session.getModel(), 'Last manual change').total).toBe(1);
+    expect(session.canRevert('turn')).toBe(false);
+    expect(await session.undo()).toBe(true);
+    expect(session.canRevert('turn')).toBe(true);
+    expect(findInPptx(session.getModel(), 'Reviewed').total).toBe(1);
+    expect(events).toEqual(['user', 'user', 'revert', 'undo']);
+    await session.apply([edit(title, 'Manual title')]);
+    await expect(session.revert('turn')).rejects.toThrow(/changed/);
+    expect(findInPptx(session.getModel(), 'Manual title').total).toBe(1);
+  });
+});
+
+describe('agent integration', () => {
+  it('stages a host editor once, accepts it independently and shares undo', async () => {
+    const session = await openPptxSession(bytes);
+    const paragraph = readPptx(session.getModel(), { slide: 1 }).blocks.find(
+      (b) => b.kind === 'paragraph' && b.editable,
+    )!;
+    let invocations = 0;
+    const editor = {
+      name: 'edit_title',
+      description: 'Update a title',
+      inputSchema: {
+        type: 'object',
+        properties: { title: { type: 'string' } },
+        required: ['title'],
+      },
+      async edit(input: Record<string, unknown>, data: Uint8Array) {
+        invocations++;
+        const copy = await openPptxSession(data);
+        const after = String(input.title);
+        await copy.apply([{ op: 'setText', block: paragraph.id, text: after }]);
+        return {
+          bytes: await copy.exportBytes(),
+          block: paragraph.id,
+          label: 'Title',
+          before: paragraph.text,
+          after,
+        };
+      },
+    };
+    const kit = createPptxAgent(session, {
+      edits: 'propose',
+      editTools: [editor],
+      turnId: 'extend',
+    });
+    expect(kit.listTools().tools.at(-1)?.name).toBe('edit_title');
+    expect((await kit.callTool('edit_title', { title: 'Missing revision' })).isError).toBe(true);
+    expect(
+      (
+        await kit.callTool('pptx_edit', {
+          revision: 0,
+          ops: [{ op: 'setSpeakerNotes', slide: 2, text: 'Omitted note' }],
+        })
+      ).isError,
+    ).toBeFalsy();
+    const result = await kit.callTool('edit_title', { revision: 1, title: 'Extended title' });
+    expect(result.structuredContent?.proposed).toBe(true);
+    expect(session.getRevision()).toBe(0);
+    await kit.getProposal()!.accept({ only: [1] });
+    expect(invocations).toBe(1);
+    expect(findInPptx(session.getModel(), 'Extended title').total).toBeGreaterThan(0);
+    expect(findInPptx(session.getModel(), 'Omitted note').total).toBe(0);
+    expect(await session.undo('extend')).toBe(true);
+    expect(Buffer.compare(await session.exportBytes(), bytes)).toBe(0);
+    const locked = createPptxAgent(session, { readOnly: true, editTools: [editor] });
+    expect(locked.tools.map((t) => t.name)).not.toContain('edit_title');
+    await expect(
+      session.applyPackage('bad', async () => ({
+        bytes: new Uint8Array([1, 2]),
+        label: 'Invalid',
+        block: paragraph.id,
+        before: '',
+        after: '',
+      })),
+    ).rejects.toThrow();
+    expect(Buffer.compare(await session.exportBytes(), bytes)).toBe(0);
+  });
+  it('paces whole inputs by word, honors reduced motion and aborts without committing', async () => {
+    const session = await openPptxSession(bytes);
+    const options = {
+      op: 'addShape',
+      preset: 'rect',
+      slide: 1,
+      bounds: { x: 100000, y: 200000, width: 4000000, height: 450000 },
+      text: 'A longer heading for the slide',
+    };
+    const input = { revision: 0, ops: [options] };
+    for (const animateWords of [true, false]) {
+      const controller = new AbortController();
+      const kit = createPptxAgent(session, {
+        streaming: true,
+        animateWords,
+        signal: controller.signal,
+      });
+      const stream = kit.stream!;
+      stream.handle({ type: 'tool-start', name: 'pptx_edit', id: 'word' });
+      stream.handle({ type: 'tool-input', input, id: 'word' });
+      const text = stream.getWriting()[0]!.changes[0]!.after;
+      expect(text.trim()).toBe(animateWords ? 'A' : options.text);
+      if (animateWords) {
+        const execution = kit.callTool('pptx_edit', input, 'word');
+        await Promise.resolve();
+        controller.abort();
+        expect((await execution).isError).toBe(true);
+        expect(session.getRevision()).toBe(0);
+      }
+      stream.settle();
+    }
+    const kit = createPptxAgent(session, { streaming: true });
+    const frames = new Set<string>();
+    kit.stream!.subscribe(() => {
+      const text = kit.stream!.getWriting()[0]?.changes[0]?.after;
+      if (text) frames.add(text);
+    });
+    kit.stream!.handle({ type: 'tool-start', name: 'pptx_edit', id: 'word' });
+    kit.stream!.handle({ type: 'tool-input', input, id: 'word' });
+    expect((await kit.callTool('pptx_edit', input, 'word')).isError).toBeFalsy();
+    expect(frames.size).toBeGreaterThan(2);
+    expect(frames.has(options.text)).toBe(true);
+    kit.stream!.settle();
+  });
+});

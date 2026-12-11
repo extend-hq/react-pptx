@@ -13,6 +13,25 @@ export interface PptxBlock {
   text: string;
   bounds?: Rect;
   editable: boolean;
+  style?: {
+    align?: TextParagraph['alignment'];
+    bullet?: boolean;
+    level?: number;
+    runs: {
+      start: number;
+      length: number;
+      bold?: boolean;
+      italic?: boolean;
+      underline?: boolean;
+      strike?: boolean;
+      fontFamily?: string;
+      fontSizePt?: number;
+      color?: string;
+    }[];
+  };
+  preset?: string;
+  fill?: string;
+  stroke?: string;
 }
 
 export interface PptxTarget {
@@ -92,6 +111,13 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
           id,
           slide: number,
           kind: node.type,
+          ...(node.type === 'shape' && node.geometry.preset
+            ? { preset: node.geometry.preset }
+            : {}),
+          ...(node.type === 'shape' && node.fill
+            ? { fill: node.fill.type === 'solid' ? node.fill.color.value : node.fill.type }
+            : {}),
+          ...(node.type === 'shape' && node.line?.color ? { stroke: node.line.color.value } : {}),
           text: [node.name, label].filter(Boolean).join(' · '),
           bounds: { x, y, width, height },
           editable: own && !(locks?.noMove && locks?.noResize),
@@ -99,6 +125,7 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
       });
       const paragraphs = (values: TextParagraph[], cell?: { row: number; column: number }) =>
         values.forEach((p, idx) => {
+          let offset = 0;
           const cellId = cell ? '/r' + (cell.row + 1) + 'c' + (cell.column + 1) : '';
           add({
             node,
@@ -108,6 +135,27 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
               id: id + cellId + '/p' + (idx + 1),
               slide: number,
               kind: 'paragraph',
+              style: {
+                align: p.alignment,
+                bullet: !!p.bullet,
+                level: p.level ?? 0,
+                runs: p.runs.map((run) => {
+                  const { bold, italic, underline, strike, fontFamily, fontSizePt, color } = run;
+                  const start = offset;
+                  offset += run.text.length;
+                  return {
+                    start,
+                    length: run.text.length,
+                    ...(bold !== undefined ? { bold } : {}),
+                    ...(italic !== undefined ? { italic } : {}),
+                    ...(underline !== undefined ? { underline } : {}),
+                    ...(strike !== undefined ? { strike } : {}),
+                    ...(fontFamily ? { fontFamily } : {}),
+                    ...(fontSizePt ? { fontSizePt } : {}),
+                    ...(color ? { color: color.value } : {}),
+                  };
+                }),
+              },
               text: p.runs.map((r) => r.text).join(''),
               editable: own && !locks?.noTextEdit && !p.runs.some((run) => run.math || run.field),
             },
@@ -132,7 +180,7 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
           slide: number,
           kind: 'note',
           text: note.text,
-          editable: false,
+          editable: writable && !!slide.sourcePart,
         },
       }),
     );
@@ -167,7 +215,23 @@ export function readPptx(model: PresentationDocument, options: PptxReadOptions =
   while (row < entries.length && left > 0 && blocks.length < 100) {
     const block = entries[row]!.block;
     const text = block.text.slice(offset, offset + left);
-    blocks.push({ ...block, text });
+    const style = block.style;
+    blocks.push({
+      ...block,
+      text,
+      ...(style
+        ? {
+            style: {
+              ...style,
+              runs: style.runs
+                .filter(
+                  (run) => run.start < offset + text.length && run.start + run.length > offset,
+                )
+                .slice(0, 100),
+            },
+          }
+        : {}),
+    });
     offset += text.length;
     left -= Math.max(1, text.length);
     if (offset === block.text.length) {

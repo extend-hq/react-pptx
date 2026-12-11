@@ -7,6 +7,7 @@ import {
   type AgentTool,
   type AgentToolResult,
 } from './tool';
+import { revealWords, countWords } from './stream-words';
 import { changedSpan, previewChanges, previewModel } from './preview';
 import type { PptxChange } from './ops';
 export { streamingTextPrefix } from './stream-words';
@@ -41,6 +42,7 @@ export interface PptxStreamText {
 export interface PptxAgentOptions extends PptxToolsOptions {
   onStreamText?: (addition: PptxStreamText) => void;
   streaming?: boolean;
+  animateWords?: boolean;
   readOnly?: boolean;
 }
 export type PptxTools = ReturnType<typeof createPptxTools>;
@@ -52,17 +54,21 @@ export interface PptxAgent extends PptxTools {
 
 function createStream(
   session: PptxToolSession,
-  { signal, onStreamText }: PptxAgentOptions,
+  { signal, onStreamText, animateWords = true }: PptxAgentOptions,
   calls: Map<string, Promise<AgentToolResult>>,
   close: () => void,
-): PptxAgentStream {
+): PptxAgentStream & { finishInput(id: string): Promise<void> } {
   const inputs = new Map<string, string>();
   const listeners = new Set<() => void>();
   let writing: LiveEditWriting[] = [];
   let preview: PresentationDocument | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let settled = false;
-  function flush() {
+  const waiting = new Map<string, () => void>();
+  const pending = new Set<string>();
+  const flush = () => paint(false);
+  function paint(animate = animateWords) {
+    pending.clear();
     clearTimeout(timer);
     timer = undefined;
     const model = session.getModel();
@@ -70,8 +76,29 @@ function createStream(
     if (!session.isReadOnly())
       for (const [toolCallId, raw] of inputs) {
         const changes = previewChanges(model, session.getRevision(), raw);
-        if (changes.length) next.push({ toolCallId, blocks: changes.map((c) => c.block), changes });
+        if (!changes.length) continue;
+        if (animate) {
+          const prior = writing.find((w) => w.toolCallId === toolCallId);
+          const frame = { words: 1, pending: false };
+          for (const [i, c] of changes.entries()) {
+            const old = prior?.changes[i];
+            const from = old?.block === c.block ? old.after : c.before;
+            const { start, to } = changedSpan(from, c.after);
+            const addition = c.after.slice(start, to);
+            if (!addition) continue;
+            const wordCount = countWords(addition);
+            if (wordCount > 12) frame.words = Math.max(frame.words, Math.ceil(wordCount / 6));
+            const shown = revealWords(addition, 0, frame);
+            if (shown.length < addition.length) {
+              c.after = c.after.slice(0, start) + shown + c.after.slice(to);
+              pending.add(toolCallId);
+            }
+          }
+        }
+        next.push({ toolCallId, blocks: changes.map((c) => c.block), changes });
       }
+    if (pending.size) timer = setTimeout(paint, 36);
+    for (const [id, resolve] of waiting) if (!pending.has(id)) resolve();
     if (!next.length && !writing.length) return;
     const previous = writing;
     writing = next;
@@ -111,6 +138,21 @@ function createStream(
   if (signal?.aborted) settle();
   else signal?.addEventListener('abort', settle, { once: true });
   return {
+    async finishInput(id) {
+      if (!pending.has(id)) return;
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timeout);
+          waiting.delete(id);
+          resolve();
+        };
+        const timeout = setTimeout(() => {
+          flush();
+          done();
+        }, 480);
+        waiting.set(id, done);
+      });
+    },
     handle(event) {
       if (settled) return;
       const { id } = event;
@@ -133,7 +175,7 @@ function createStream(
       if (!inputs.has(id)) return;
       if (event.type === 'tool-input-delta') {
         inputs.set(id, inputs.get(id) + event.delta);
-        timer ??= setTimeout(flush, 40);
+        timer ??= setTimeout(paint, 36);
         return;
       }
       try {
@@ -141,7 +183,7 @@ function createStream(
       } catch {
         inputs.delete(id);
       }
-      flush();
+      paint();
     },
     flush,
     settle,
@@ -181,6 +223,7 @@ export function createPptxAgent(
       const previous = id === undefined ? undefined : calls.get(id);
       if (previous) return previous;
       const result = Promise.resolve().then(async () => {
+        if (id !== undefined && stream) await stream.finishInput(id);
         if (settled || options.signal?.aborted) return errorResult('The turn was stopped.');
         const result = await tool.execute(input, {
           ...context,

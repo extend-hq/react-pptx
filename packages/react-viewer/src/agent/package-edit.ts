@@ -2,10 +2,22 @@ import { strFromU8, strToU8, unzip, zip, unzipSync, zipSync } from 'fflate/brows
 import { XMLSerializer, type Element, type Document } from '@xmldom/xmldom';
 import type { ObjectLocks, Rect, SlideNode } from '@extend-ai/react-pptx-model';
 
-import { parseXml, patchSlideOrder, type SlideOrderPatch } from './slide-order';
-
-const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-const PRESENTATION = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+import { formatText, formatParagraph, setFill } from './format';
+import {
+  PptxEditError,
+  refusal,
+  type PptxOp,
+  type PptxTextStyle,
+  type PptxParagraphStyle,
+  type PlannedEdit,
+} from './ops';
+import {
+  parseXml,
+  patchSlideOrder,
+  type SlideOrderPatch,
+  DRAWING,
+  PRESENTATION,
+} from './slide-order';
 
 export type ObjectEdit = {
   node: SlideNode;
@@ -14,12 +26,25 @@ export type ObjectEdit = {
   paragraph?: { index: number; text: string; expectedText?: string; row?: number; column?: number };
 };
 
+interface TextAction {
+  remove?: boolean;
+  insert?: { lines: string[]; position: 'before' | 'after' };
+  textStyle?: PptxTextStyle;
+  paragraphStyle?: PptxParagraphStyle;
+  range?: { start: number; end: number };
+}
+type ObjectPatch = ObjectEdit & {
+  shapeStyle?: { fill?: string; stroke?: string };
+  remove?: boolean;
+  paragraph?: TextAction & NonNullable<ObjectEdit['paragraph']>;
+};
+type NewShape = Extract<PptxOp, { op: 'addTextBox' | 'addShape' }> & { text: string };
 export type SlidePatch =
-  | ObjectEdit
+  | ObjectPatch
   | SlideOrderPatch
   | {
       part: string;
-      addTextBox: { text: string; bounds: Rect };
+      addShape: NewShape;
     };
 
 function children(element: Element, namespace: string, name: string) {
@@ -163,7 +188,7 @@ function replaceBounds(object: Element, node: SlideNode, bounds: Rect) {
   }
 }
 
-function patchObject(xml: Document, edit: ObjectEdit) {
+function patchObject(xml: Document, edit: ObjectPatch) {
   const { node } = edit;
   const identifiers = Array.from(xml.getElementsByTagNameNS(PRESENTATION, 'cNvPr')).filter(
     (element) => element.getAttribute('id') === node.sourceId,
@@ -182,6 +207,41 @@ function patchObject(xml: Document, edit: ObjectEdit) {
     }
   }
   if (locks?.noSelection) throw new Error('This object is locked.');
+  if (edit.shapeStyle) {
+    const props = child(object, PRESENTATION, 'spPr');
+    if (!props) throw new Error('Cannot style this shape.');
+    const { fill, stroke } = edit.shapeStyle;
+    if (fill) setFill(props, fill);
+    if (stroke) {
+      const line = child(props, DRAWING, 'ln') ?? drawingElement(props, 'ln');
+      if (!line.parentNode)
+        props.insertBefore(
+          line,
+          Array.from(props.children).find((el) =>
+            ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'].includes(el.localName ?? ''),
+          ) ?? null,
+        );
+      setFill(line, stroke);
+    }
+    return;
+  }
+  if (edit.remove) {
+    if (locks.noMove || locks.noResize || locks.noTextEdit)
+      throw new Error('This shape is locked.');
+    if (object.localName !== 'sp' || object.parentElement?.localName !== 'spTree')
+      throw new Error('Unsupported shape deletion.');
+    if (
+      Array.from(xml.getElementsByTagNameNS('*', '*')).some(
+        (el) =>
+          el.getAttribute('spid') === node.sourceId ||
+          (['stCxn', 'endCxn'].includes(el.localName ?? '') &&
+            el.getAttribute('id') === node.sourceId),
+      )
+    )
+      throw new Error('This shape is referenced by a connector or animation.');
+    object.parentNode!.removeChild(object);
+    return;
+  }
   if (edit.paragraph || edit.text) {
     const textEdit = edit.paragraph ?? edit.text!;
     if (locks?.noTextEdit) throw new Error('Text editing is locked for this object.');
@@ -233,7 +293,23 @@ function patchObject(xml: Document, edit: ObjectEdit) {
           throw new Error('This paragraph contains protected content.');
         }
       }
-      replaceParagraphText(paragraph, edit.paragraph.text.replace(/\r\n?/g, '\n'));
+      const action = edit.paragraph;
+      if (action.remove) {
+        if (paragraphs.length === 1)
+          throw new Error('Keep one paragraph in a text body. Clear its text instead.');
+        body.removeChild(paragraph);
+      } else if (action.insert) {
+        const anchor = action.insert.position === 'before' ? paragraph : paragraph.nextSibling;
+        for (const line of action.insert.lines) {
+          const added = drawingElement(body, 'p');
+          const props = child(paragraph, DRAWING, 'pPr');
+          if (props) added.appendChild(props.cloneNode(true));
+          replaceParagraphText(added, line);
+          body.insertBefore(added, anchor);
+        }
+      } else if (action.textStyle) formatText(paragraph, action.textStyle, action.range);
+      else if (action.paragraphStyle) formatParagraph(paragraph, action.paragraphStyle);
+      else replaceParagraphText(paragraph, action.text.replace(/\r\n?/g, '\n'));
     }
   }
   if (edit.bounds) {
@@ -252,12 +328,17 @@ function patchObject(xml: Document, edit: ObjectEdit) {
   }
 }
 
-function appendTextBox(xml: Document, text: string, bounds: Rect) {
+function appendShape(xml: Document, edit: NewShape, minimum: number) {
+  const { text, bounds } = edit;
+  const isBox = edit.op === 'addTextBox';
+  const preset = isBox ? 'rect' : edit.preset;
   const tree = xml.getElementsByTagNameNS(PRESENTATION, 'spTree')[0];
   if (!tree) throw new Error('The slide has no shape tree.');
   const ids = Array.from(xml.getElementsByTagNameNS(PRESENTATION, 'cNvPr'));
   const nextId =
-    ids.reduce((max, element) => Math.max(max, Number(element.getAttribute('id')) || 0), 0) + 1;
+    ids.reduce((max, element) => Math.max(max, Number(element.getAttribute('id')) || 0), minimum) +
+    1;
+  if (nextId > 0xffffffff) throw new Error('Shape id limit reached.');
   const shape = xml.createElementNS(PRESENTATION, 'p:sp');
   const append = (
     parent: Element,
@@ -271,26 +352,31 @@ function appendTextBox(xml: Document, text: string, bounds: Rect) {
     return element;
   };
   const nv = append(shape, PRESENTATION, 'p:nvSpPr');
-  append(nv, PRESENTATION, 'p:cNvPr', { id: String(nextId), name: 'Text Box ' + nextId });
-  append(nv, PRESENTATION, 'p:cNvSpPr', { txBox: '1' });
+  append(nv, PRESENTATION, 'p:cNvPr', {
+    id: String(nextId),
+    name: (isBox ? 'Text Box' : preset) + ' ' + nextId,
+  });
+  append(nv, PRESENTATION, 'p:cNvSpPr', isBox ? { txBox: '1' } : {});
   append(nv, PRESENTATION, 'p:nvPr');
   const props = append(shape, PRESENTATION, 'p:spPr');
   const transform = append(props, DRAWING, 'a:xfrm');
   append(transform, DRAWING, 'a:off', { x: String(bounds.x), y: String(bounds.y) });
   append(transform, DRAWING, 'a:ext', { cx: String(bounds.width), cy: String(bounds.height) });
-  append(append(props, DRAWING, 'a:prstGeom', { prst: 'rect' }), DRAWING, 'a:avLst');
-  append(props, DRAWING, 'a:noFill');
+  append(append(props, DRAWING, 'a:prstGeom', { prst: preset }), DRAWING, 'a:avLst');
+  setFill(props, isBox ? 'none' : (edit.fill ?? '4472C4'));
+  if (!isBox) setFill(append(props, DRAWING, 'a:ln'), edit.stroke ?? 'none');
   const body = append(shape, PRESENTATION, 'p:txBody');
   append(body, DRAWING, 'a:bodyPr');
   append(body, DRAWING, 'a:lstStyle');
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
     const run = append(append(body, DRAWING, 'a:p'), DRAWING, 'a:r');
     append(run, DRAWING, 'a:t').textContent = line;
+    if (edit.style) formatText(run.parentElement!, edit.style);
   }
   tree.insertBefore(shape, child(tree, PRESENTATION, 'extLst') ?? null);
 }
 
-export async function patchPackage(bytes: Uint8Array, edits: SlidePatch[]): Promise<Uint8Array> {
+export async function unpack(bytes: Uint8Array) {
   let expanded = 0;
   const options = {
     filter: ({ originalSize }: { originalSize: number }) => {
@@ -306,24 +392,50 @@ export async function patchPackage(bytes: Uint8Array, edits: SlidePatch[]): Prom
       : await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
           unzip(bytes, options, (error, result) => (error ? reject(error) : resolve(result)));
         });
+  return parts;
+}
+export async function patchPackage(
+  bytes: Uint8Array,
+  edits: PlannedEdit[],
+  ops: readonly PptxOp[] = [],
+) {
+  const parts = await unpack(bytes);
   const documents = new Map<string, Document>();
-  for (const edit of edits) {
-    if ('order' in edit) {
-      patchSlideOrder(parts, documents, edit);
-      continue;
+  const deletedIds = new Map<string, number>();
+  for (const plan of edits) {
+    try {
+      for (const edit of plan.patches) {
+        if ('order' in edit) {
+          patchSlideOrder(parts, documents, edit);
+          continue;
+        }
+        const part = 'part' in edit ? edit.part : edit.node.sourcePart;
+        if (!part || !parts[part]) throw new Error('The original slide could not be found.');
+        let xml = documents.get(part);
+        if (!xml) {
+          xml = parseXml(strFromU8(parts[part]));
+          documents.set(part, xml);
+        }
+        if ('addShape' in edit) appendShape(xml, edit.addShape, deletedIds.get(part) ?? 0);
+        else {
+          if (edit.remove)
+            deletedIds.set(
+              part,
+              Math.max(deletedIds.get(part) ?? 0, Number(edit.node.sourceId) || 0),
+            );
+          patchObject(xml, edit);
+        }
+      }
+    } catch (error) {
+      if (!ops.length) throw error;
+      throw new PptxEditError(refusal(plan.index, ops[plan.index]!, error));
     }
-    const part = 'part' in edit ? edit.part : edit.node.sourcePart;
-    if (!part || !parts[part]) throw new Error('The original slide could not be found.');
-    let xml = documents.get(part);
-    if (!xml) {
-      xml = parseXml(strFromU8(parts[part]));
-      documents.set(part, xml);
-    }
-    if ('addTextBox' in edit) appendTextBox(xml, edit.addTextBox.text, edit.addTextBox.bounds);
-    else patchObject(xml, edit);
   }
   for (const [part, xml] of documents)
     parts[part] = strToU8(new XMLSerializer().serializeToString(xml));
+  return pack(parts);
+}
+export async function pack(parts: Record<string, Uint8Array>): Promise<Uint8Array> {
   if (typeof Worker === 'undefined') return zipSync(parts, { level: 6 });
   return new Promise((resolve, reject) => {
     zip(parts, { level: 6 }, (error, result) => (error ? reject(error) : resolve(result)));

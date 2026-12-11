@@ -1,4 +1,5 @@
-import type { PptxApplyOptions, PptxAgentSession } from './session';
+import { mergePackages } from './merge';
+import type { PptxApplyOptions, PptxAgentSession, PptxPackageTransform } from './session';
 import type { PptxChange, PptxOp } from './ops';
 import { pptxSlideId } from './read';
 
@@ -18,6 +19,7 @@ type Replay = (session: PptxAgentSession) => Promise<void>;
 interface Batch {
   edits: PptxChange[];
   slides: string[];
+  replay?: Replay | undefined;
 }
 
 function dependency(index: number) {
@@ -34,6 +36,7 @@ async function replaySelection(
   signal: AbortSignal,
 ) {
   const created = new Map<string, string>();
+  const shifted = new Map<string, number>();
   let offset = 0;
   for (const batch of batches) {
     const slides = session.getModel().slides.map(pptxSlideId);
@@ -41,13 +44,28 @@ async function replaySelection(
       .map((edit, i) => ({ edit, index: offset + i }))
       .filter(({ index }) => included.has(index));
     batch.edits.forEach((edit, i) => {
-      if (edit.change === 'created' && !included.has(offset + i)) created.set(edit.block, '');
+      if (included.has(offset + i)) return;
+      if (edit.operation.op === 'deleteParagraph' || edit.operation.op === 'insertParagraphs') {
+        const path = edit.block.slice(0, edit.block.lastIndexOf('/p'));
+        const start = Number(edit.block.slice(path.length + 2));
+        shifted.set(path, Math.min(start, shifted.get(path) ?? Infinity));
+      }
+      if (edit.change === 'created') {
+        for (const id of edit.blocks ?? [edit.block]) created.set(id, '');
+      }
     });
     offset += batch.edits.length;
     if (!selected.length) continue;
+    if (batch.replay) {
+      await batch.replay(session);
+      continue;
+    }
     const ops = selected.map(({ edit, index }): PptxOp => {
       const op = edit.operation;
       const resolve = (id: string) => {
+        const path = id.slice(0, id.lastIndexOf('/p'));
+        if (Number(id.slice(path.length + 2)) >= (shifted.get(path) ?? Infinity))
+          throw dependency(index);
         const parts = id.split('/');
         while (parts.length) {
           const original = parts.join('/');
@@ -63,7 +81,9 @@ async function replaySelection(
         if (!number) throw dependency(index);
         return number;
       };
-      if (op.op === 'addTextBox') return { ...op, slide: slide(op.slide) };
+      if (op.op === 'extension') throw dependency(index);
+      if ('blocks' in op) return { ...op, blocks: op.blocks.map(resolve) };
+      if ('slide' in op && op.op !== 'moveSlide') return { ...op, slide: slide(op.slide) };
       if (op.op === 'addSlide')
         return { ...op, layoutFrom: slide(op.layoutFrom ?? batch.slides.length) };
       if (op.op === 'moveSlide') {
@@ -79,12 +99,15 @@ async function replaySelection(
         !actual ||
         actual.change !== edit.change ||
         actual.operation.op !== edit.operation.op ||
-        (edit.change === 'changed' &&
+        (edit.change !== 'created' &&
           (actual.before !== edit.before || actual.after !== edit.after))
       ) {
         throw dependency(index);
       }
-      if (edit.change === 'created') created.set(edit.block, actual.block);
+      if (edit.change === 'created') {
+        const blocks = actual.blocks ?? [actual.block];
+        (edit.blocks ?? [edit.block]).forEach((block, n) => created.set(block, blocks[n]!));
+      }
     }
   }
 }
@@ -105,6 +128,7 @@ export class PptxProposal {
   constructor(
     private draft: PptxAgentSession,
     private commit: (signal: AbortSignal, replay?: Replay) => Promise<void>,
+    private refresh: (signal: AbortSignal) => Promise<void>,
   ) {
     this.slides = draft.getModel().slides.map(pptxSlideId);
   }
@@ -152,20 +176,69 @@ export class PptxProposal {
         : current.selected.filter((i) => i !== index),
     });
   }
+  async rebase() {
+    if (this.getStatus() !== 'open' || this.pending)
+      throw new Error('The proposal is busy or closed.');
+    this.pending++;
+    try {
+      await this.refresh(this.controller.signal);
+      this.slides = this.getModel().slides.map(pptxSlideId);
+      this.publish({});
+    } finally {
+      this.pending--;
+    }
+  }
+  private record(changes: PptxChange[], replay?: Replay) {
+    if (!changes.length) return;
+    this.batches.push({ edits: structuredClone(changes), slides: this.slides, replay });
+    this.slides = this.getModel().slides.map(pptxSlideId);
+    const { edits, selected } = this.snapshot;
+    this.publish({
+      edits: [...edits, ...structuredClone(changes)],
+      selected: [...selected, ...changes.map((_, i) => i + edits.length)],
+    });
+  }
+  async applyPackage(
+    name: string,
+    transform: PptxPackageTransform,
+    options: PptxApplyOptions = {},
+  ) {
+    if (this.getStatus() !== 'open') throw new Error('This proposal is closed.');
+    this.pending++;
+    try {
+      let replay: Replay | undefined;
+      const result = await this.draft.applyPackage(
+        name,
+        async (input, signal) => {
+          const base = input.slice();
+          const output = await transform(input, signal);
+          const saved = { ...output, bytes: new Uint8Array(output.bytes) };
+          replay = async (session) => {
+            await session.applyPackage(
+              name,
+              async (current, abort) => ({
+                ...saved,
+                bytes: await mergePackages(base, saved.bytes, current, abort),
+              }),
+              { signal: this.controller.signal },
+            );
+          };
+          return saved;
+        },
+        options,
+      );
+      this.record(result.changes, replay);
+      return result;
+    } finally {
+      this.pending--;
+    }
+  }
   async apply(ops: readonly PptxOp[], options: PptxApplyOptions = {}) {
     if (this.getStatus() !== 'open') throw new Error('This proposal is closed.');
     this.pending++;
     try {
       const result = await this.draft.apply(structuredClone(ops), options);
-      if (result.changes.length) {
-        this.batches.push({ edits: structuredClone(result.changes), slides: this.slides });
-        this.slides = this.getModel().slides.map(pptxSlideId);
-        const { edits, selected } = this.snapshot;
-        this.publish({
-          edits: [...edits, ...structuredClone(result.changes)],
-          selected: [...selected, ...result.changes.map((_, i) => i + edits.length)],
-        });
-      }
+      this.record(result.changes);
       return result;
     } finally {
       this.pending--;

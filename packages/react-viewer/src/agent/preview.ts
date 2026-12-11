@@ -4,7 +4,7 @@ import type {
   TextParagraph,
   TextRun,
 } from '@extend-ai/react-pptx-model';
-import { planPptxOps, type PptxOp, type PptxChange } from './ops';
+import { shapePresets, planPptxOps, type PptxOp, type PptxChange } from './ops';
 import { indexPptxBlocks } from './read';
 import {
   completeNumber,
@@ -19,11 +19,31 @@ function previewOp(value: PartialJson): PptxOp | undefined {
   const field = (key: string) => partialField(value, key);
   const op = completeString(field('op'));
   const block = completeString(field('block'));
+  if (op === 'insertParagraphs' && block) {
+    const position = completeString(field('position'));
+    const list = field('paragraphs');
+    if (list?.type !== 'array' || (position !== 'before' && position !== 'after')) return;
+    const paragraphs = list.items.flatMap((p) =>
+      p.type === 'string' ? [p.complete ? p.value : streamingTextPrefix(p.value)] : [],
+    );
+    if (paragraphs.length) return { op, block, position, paragraphs };
+    return;
+  }
   const content = field(op === 'replaceText' ? 'replace' : 'text');
   if (content?.type !== 'string') return;
   const text = content.complete ? content.value : streamingTextPrefix(content.value);
   if (!text && !content.complete) return;
   if (op === 'setText' && block) return { op, block, text };
+  if (op === 'insertAtOffset' && block) {
+    const offset = completeNumber(field('offset')),
+      expectedText = completeString(field('expectedText'));
+    if (offset !== undefined && expectedText !== undefined)
+      return { op, block, offset, expectedText, text };
+  }
+  if (op === 'setSpeakerNotes') {
+    const slide = completeNumber(field('slide'));
+    if (slide) return { op, slide, text };
+  }
   if (op === 'replaceText' && block) {
     const find = completeString(field('find'));
     const occurrence = completeNumber(field('occurrence'));
@@ -36,7 +56,7 @@ function previewOp(value: PartialJson): PptxOp | undefined {
         ...(occurrence === undefined ? {} : { occurrence }),
       };
   }
-  if (op === 'addTextBox') {
+  if (op === 'addTextBox' || op === 'addShape') {
     const slide = completeNumber(field('slide'));
     const bounds = field('bounds');
     const coord = (key: string) => completeNumber(partialField(bounds, key));
@@ -44,8 +64,22 @@ function previewOp(value: PartialJson): PptxOp | undefined {
       y = coord('y'),
       width = coord('width'),
       height = coord('height');
-    if (slide && bounds?.complete && x !== undefined && y !== undefined && width && height)
+    if (slide && bounds?.complete && x !== undefined && y !== undefined && width && height) {
+      if (op === 'addShape') {
+        const preset = shapePresets.find((p) => p === completeString(field('preset')));
+        const fill = completeString(field('fill'));
+        if (!preset || !text) return;
+        return {
+          op,
+          slide,
+          text,
+          preset,
+          ...(fill ? { fill } : {}),
+          bounds: { x, y, width, height },
+        };
+      }
       return { op, slide, text, bounds: { x, y, width, height } };
+    }
   }
 }
 
@@ -60,7 +94,13 @@ export function previewChanges(
     const ops = partialField(input, 'ops');
     if (ops?.type !== 'array' || ops.items.length > 100) return [];
     const ready = ops.items.map(previewOp).filter((op): op is PptxOp => !!op);
-    return ready.length ? planPptxOps(model, ready).changes : [];
+    if (!ready.length) return [];
+    const { changes } = planPptxOps(model, ready);
+    for (const c of changes) {
+      if (c.operation.op === 'insertParagraphs') c.block = c.operation.block;
+      if (c.operation.op === 'setSpeakerNotes') c.block = c.block.split('/')[0]!;
+    }
+    return changes;
   } catch {
     return [];
   }
@@ -113,22 +153,47 @@ export function previewModel(
     const slide = slides[i]!;
     if (slide === model.slides[i]) slides[i] = { ...slide, nodes: slide.nodes.slice() };
     let nodes = slides[i]!.nodes;
-    if (change.operation.op === 'addTextBox') {
+    const op = change.operation;
+    if (op.op === 'setSpeakerNotes') {
+      slides[i]!.notes = [
+        {
+          text: change.after,
+          paragraphs: change.after.split('\n').map((text) => ({ runs: [{ text }] })),
+        },
+      ];
+      continue;
+    }
+    if (op.op === 'addTextBox' || op.op === 'addShape') {
+      const fill = op.op === 'addShape' ? (op.fill ?? '4472C4') : 'none';
       nodes.push({
         id: 'preview-' + nodes.length,
         type: 'shape',
-        geometry: { preset: 'rect' },
-        transform: change.operation.bounds,
+        geometry: { preset: op.op === 'addShape' ? op.preset : 'rect' },
+        fill:
+          fill === 'none'
+            ? { type: 'none' }
+            : { type: 'solid', color: { value: '#' + fill.replace(/^#/, '') } },
+        transform: op.bounds,
         paragraphs: change.after.split('\n').map((text) => ({ runs: [{ text }] })),
       });
       continue;
     }
     const paragraph = target.paragraph;
     if (!paragraph || !target.path) continue;
-    const replace = (paragraphs: TextParagraph[]) =>
-      paragraphs.map((p, n) =>
+    const replace = (paragraphs: TextParagraph[]) => {
+      if (op.op === 'insertParagraphs') {
+        const copy = paragraphs.slice();
+        copy.splice(
+          paragraph.index + (op.position === 'before' ? 0 : 1),
+          0,
+          ...change.after.split('\n').map((text) => ({ runs: [{ text }] })),
+        );
+        return copy;
+      }
+      return paragraphs.map((p, n) =>
         n === paragraph.index ? { ...p, runs: previewRuns(p.runs, change.after) } : p,
       );
+    };
     for (const j of target.path.split('.').map(Number)) {
       const node: SlideNode = nodes[j]!;
       if (node.type === 'group') {
