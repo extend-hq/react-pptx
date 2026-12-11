@@ -1,7 +1,7 @@
 import { XMLSerializer, type Element } from '@xmldom/xmldom';
 import { strFromU8, strToU8 } from 'fflate/browser';
 import { pack, unpack } from './package-edit';
-import { parseXml, PRESENTATION } from './slide-order';
+import { internalTargets, parseXml, PRESENTATION } from './slide-order';
 
 function conflict(): never {
   throw new Error('The presentation changed in the same place. Read it again before editing.');
@@ -100,6 +100,11 @@ function mergeElement(base: Element, desired: Element, current: Element): void {
     current.insertBefore(copy, next);
     next = copy;
   }
+  if (
+    current.localName === 'sldIdLst' &&
+    !current.getElementsByTagNameNS(PRESENTATION, 'sldId').length
+  )
+    conflict();
 }
 
 // Apply just the changes from base to desired, preserving independent edits in the live deck.
@@ -128,6 +133,16 @@ export async function mergePackages(
         latest = parseXml(strFromU8(c));
       mergeElement(original.documentElement!, target.documentElement!, latest.documentElement!);
       live[name] = strToU8(serializer.serializeToString(latest));
+    }
+  }
+  const removed = new Set(Object.keys(from).filter((part) => !live[part]));
+  if (removed.size) {
+    for (const [path, bytes] of Object.entries(live)) {
+      signal?.throwIfAborted();
+      if (!path.endsWith('.rels')) continue;
+      for (const target of internalTargets(path, parseXml(strFromU8(bytes)))) {
+        if (removed.has(target)) conflict();
+      }
     }
   }
   return pack(live);

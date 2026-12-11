@@ -45,6 +45,13 @@ function targetOf(from: string, rel?: Element) {
     throw new Error('Missing internal relationship.');
   return resolvePart(from, target);
 }
+export function* internalTargets(path: string, xml: Document) {
+  const from = path === '_rels/.rels' ? '' : path.replace(/(^|\/)_rels\/([^/]+)\.rels$/, '$1$2');
+  for (const r of relationships(xml)) {
+    if (r.getAttribute('TargetMode') !== 'External' && r.getAttribute('Target'))
+      yield targetOf(from, r);
+  }
+}
 function addRel(xml: Document, type: string, target: string) {
   const ids = new Set(relationships(xml).map((r) => r.getAttribute('Id')));
   let n = 1;
@@ -277,10 +284,7 @@ export function patchSlideOrder(
           [relPart(source), relPart(main), notes && relPart(notes)].includes(path)
         )
           continue;
-        const from = path.replace(/(^|\/)_rels\/([^/]+)\.rels$/, '$1$2');
-        for (const r of relationships(read(path))) {
-          if (r.getAttribute('TargetMode') === 'External' || !r.getAttribute('Target')) continue;
-          const dest = targetOf(from, r);
+        for (const dest of internalTargets(path, read(path))) {
           if (dest === source || dest === notes)
             throw new Error('Another part links to this slide.');
         }

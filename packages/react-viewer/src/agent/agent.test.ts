@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { unzipSync } from 'fflate/browser';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate/browser';
 import {
   callAgentTool,
   createPptxAgent,
@@ -471,6 +471,40 @@ describe('presentation editing primitives', () => {
     await reopened.apply([{ op: 'deleteSlide', slide: 2 }]);
     await reopened.apply([{ op: 'deleteSlide', slide: 2 }]);
     await expect(reopened.apply([{ op: 'deleteSlide', slide: 1 }])).rejects.toThrow(/one slide/);
+  });
+  it('refuses concurrent deletes that together would leave no slides', async () => {
+    const session = await openPptxSession(bytes);
+    const proposal = session.createProposal();
+    await proposal.apply([{ op: 'deleteSlide', slide: 1 }]);
+    await session.apply([{ op: 'deleteSlide', slide: 2 }]);
+    await expect(proposal.accept()).rejects.toThrow(/changed/);
+    expect(session.getModel().slides).toHaveLength(1);
+    expect(session.getRevision()).toBe(1);
+  });
+  it('preserves a newly linked slide when a pending deletion is reviewed', async () => {
+    const session = await openPptxSession(bytes);
+    const proposal = session.createProposal();
+    await proposal.apply([{ op: 'deleteSlide', slide: 1 }]);
+    await session.applyPackage('link', async (data) => {
+      const parts = unzipSync(data);
+      const rels = 'ppt/slides/_rels/slide2.xml.rels';
+      parts[rels] = strToU8(
+        strFromU8(parts[rels]!).replace(
+          '</Relationships>',
+          '<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide1.xml"/></Relationships>',
+        ),
+      );
+      return {
+        bytes: zipSync(parts),
+        block: readPptx(session.getModel(), { slide: 2 }).blocks[0]!.id,
+        label: 'Link',
+        before: '',
+        after: 'Linked',
+      };
+    });
+    await expect(proposal.accept()).rejects.toThrow(/changed/);
+    expect(session.getModel().slides).toHaveLength(2);
+    expect(session.getRevision()).toBe(1);
   });
   it('reverts the whole turn across intervening user edits', async () => {
     const session = await openPptxSession(bytes);
