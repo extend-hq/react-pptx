@@ -127,7 +127,9 @@ Choose `edits: 'apply'` for direct edits, `'propose'` for a draft the user can r
 
 ### Review individual edits
 
-In proposal mode, subsequent reads see the draft and the viewer keeps showing the saved deck. Use `PptxProposalReview` from `@extend-ai/react-pptx` with the `proposal` prop for a React review card. Supply `renderReview` for custom controls. Other hosts can subscribe to `proposal.subscribe` and read `proposal.getSnapshot()` for the status, before/after values, selection and accepted indices.
+In proposal mode, subsequent reads see the draft and the viewer keeps showing the saved deck. New `createPptxAgent` turns on the same session continue the open review when the comment author, operations and refusal policy match. Tool call IDs and abort signals stay local to each turn. Use `getProposal()` to inspect the pending review and `onProposal` to detect new edits. A follow-up read refreshes the draft with independent changes to the live deck. Conflicts leave the original review open. Accept or discard it before starting over.
+
+Use `createPptxTools` for an isolated review. Turns with custom edit tools also use isolated reviews. Use `PptxProposalReview` from `@extend-ai/react-pptx` with the `proposal` prop for a React review card. Supply `renderReview` for custom controls. Other hosts can subscribe to `proposal.subscribe` and read `proposal.getSnapshot()` for the status, before/after values, selection and accepted indices.
 
 ```ts
 const proposal = kit.getProposal();

@@ -4,7 +4,9 @@ import { pack, unpack } from './package-edit';
 import { internalTargets, parseXml, PRESENTATION } from './slide-order';
 
 function conflict(): never {
-  throw new Error('The presentation changed in the same place. Read it again before editing.');
+  throw new Error(
+    'The presentation changed in the same place. Resolve any conflicting pending edits before trying again.',
+  );
 }
 function equal(a?: Uint8Array, b?: Uint8Array) {
   return a === b || !!(a && b && a.length === b.length && a.every((v, i) => v === b[i]));

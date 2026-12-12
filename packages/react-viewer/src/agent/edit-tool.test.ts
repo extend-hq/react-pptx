@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate/browser';
 import {
   createPptxAgent,
+  createPptxTools,
   openPptxSession,
   setWasmSource,
   readPptx,
@@ -182,6 +183,81 @@ describe('edit tool contract', () => {
     expect(edited.style?.runs.at(-1)?.italic).toBe(true);
     expect(blocks.find((b) => b.id === next)?.style?.align).toBe('right');
   });
+  it('continues compatible proposals across turns with independent tool ids and signals', async () => {
+    const { session, block } = await start();
+    const options = { edits: 'propose', operations: ['replaceText', 'formatText'] } as const;
+    const controller = new AbortController();
+    const first = createPptxAgent(session, { ...options, signal: controller.signal });
+    const replace = (find: string, replace: string) => ({
+      ops: [{ op: 'replaceText', block, find, replace }],
+    });
+    await first.callTool('pptx_edit', replace('First', 'Updated'), 'call');
+    const review = first.getProposal()!;
+    controller.abort();
+    expect(
+      createPptxAgent(session, { ...options, operations: ['replaceText'] }).getProposal(),
+    ).toBeUndefined();
+    expect(
+      createPptxAgent(session, { ...options, commentAuthor: 'Another' }).getProposal(),
+    ).toBeUndefined();
+    expect(createPptxAgent(session, { ...options, readOnly: true }).getProposal()).toBeUndefined();
+    expect(createPptxAgent(session).getProposal()).toBeUndefined();
+    expect(createPptxTools(session, options).getProposal()).toBeUndefined();
+    const updates: unknown[] = [];
+    const next = createPptxAgent(session, {
+      ...options,
+      operations: ['formatText', 'replaceText'],
+      onProposal: (p) => updates.push(p),
+    });
+    expect(next.getProposal()).toBe(review);
+    const [read, find] = await Promise.all([
+      next.callTool('pptx_read', { slide: 1 }),
+      next.callTool('pptx_find', { query: 'Updated' }),
+    ]);
+    expect(JSON.stringify(read.structuredContent)).toContain('Updated Second');
+    expect(JSON.stringify(find.structuredContent)).toContain(block);
+    expect(updates).toHaveLength(0);
+    expect(
+      (await next.callTool('pptx_edit', replace('Updated', 'Final'), 'call')).isError,
+    ).toBeFalsy();
+    expect(updates).toEqual([review]);
+    expect(review.getEdits()).toHaveLength(2);
+    const text = () => readPptx(session.getModel()).blocks.find((b) => b.id === block)?.text;
+    expect(text()).toBe('First Second');
+    await review.accept();
+    expect(createPptxAgent(session, options).getProposal()).toBeUndefined();
+    expect(text()).toBe('Final Second');
+    await session.undo();
+    expect(text()).toBe('First Second');
+  });
+
+  it('includes independent live changes and refuses conflicting follow-ups without replacing the draft', async () => {
+    const { session, block } = await start();
+    const turn = () => createPptxAgent(session, { edits: 'propose' });
+    const agent = turn();
+    const edit = { ops: [{ op: 'replaceText', block, find: 'First', replace: 'Draft' }] };
+    await agent.callTool('pptx_edit', edit);
+    const review = agent.getProposal()!;
+    await session.apply([{ op: 'addTextBox', slide: 2, text: 'Live edit', bounds }]);
+    const followUp = turn();
+    const read = await followUp.callTool('pptx_read', {});
+    expect(JSON.stringify(read.structuredContent)).toContain('Live edit');
+    expect(JSON.stringify(read.structuredContent)).toContain('Draft Second');
+    await session.apply([{ op: 'setText', block, text: 'User text' }]);
+    const conflict = await followUp.callTool('pptx_read', {});
+    expect(conflict.isError).toBe(true);
+    expect(JSON.stringify(conflict.content)).toContain('Resolve any conflicting pending edits');
+    expect((await turn().callTool('pptx_find', { query: 'Draft' })).isError).toBe(true);
+    expect((await turn().callTool('pptx_edit', edit)).isError).toBe(true);
+    await expect(review.accept()).rejects.toThrow();
+    expect(turn().getProposal()).toBe(review);
+    expect(review.getEdits()).toHaveLength(1);
+    expect(readPptx(review.preview).blocks.find((b) => b.id === block)?.text).toBe('Draft Second');
+    review.discard();
+    expect(turn().getProposal()).toBeUndefined();
+    expect(readPptx(session.getModel()).blocks.find((b) => b.id === block)?.text).toBe('User text');
+  });
+
   it('uses host identity for comments and reopens them', async () => {
     const { session, block } = await start();
     const agent = createPptxAgent(session, { operations: ['addComment'], commentAuthor: 'Review' });

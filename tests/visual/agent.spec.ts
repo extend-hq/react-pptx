@@ -401,6 +401,79 @@ for (const stop of [false, true]) {
   );
 }
 
+test('Clippy keeps one review and its selection across follow-up turns', async ({ page }) => {
+  test.slow();
+  let round = 0;
+  await page.route('**/test-provider/v1/chat/completions', async (route) => {
+    const turn = Math.floor(round / 2);
+    const calling = round++ % 2 === 0;
+    const name = turn === 1 ? 'pptx_find' : 'pptx_edit';
+    const labels = turn === 0 ? ['Initial heading', 'Proposed subtitle'] : ['Additional caption'];
+    const input =
+      turn === 1
+        ? { query: 'Initial heading' }
+        : {
+            ops: labels.map((text, index) => ({
+              op: 'addTextBox',
+              slide: 1,
+              text,
+              bounds: {
+                x: 200000,
+                y: 200000 + (turn + index) * 500000,
+                width: 3400000,
+                height: 450000,
+              },
+            })),
+          };
+    if (!calling && turn === 1) {
+      const { messages } = route.request().postDataJSON();
+      expect(messages.at(-1).content).toContain('Initial heading');
+    }
+    const delta = calling
+      ? {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'request-' + turn,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(input) },
+            },
+          ],
+        }
+      : { role: 'assistant', content: 'Finished request ' + turn };
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: chunk(delta, null) + chunk({}, calling ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n',
+    });
+  });
+  const panel = await openAssistant(page);
+  await panel.getByRole('button', { name: 'Propose edits' }).click();
+  const send = async (message: string, turn: number) => {
+    await panel.getByRole('textbox', { name: 'Message the assistant' }).fill(message);
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(panel.getByText('Finished request ' + turn, { exact: true })).toBeVisible();
+  };
+  const card = panel.getByRole('region', { name: 'Proposed edits' });
+  const first = card.getByRole('checkbox', { name: /Include edit 1/ });
+  await send('Propose a heading and subtitle', 0);
+  await first.click();
+  await send('Find the proposed heading', 1);
+  await expect(card).toHaveCount(1);
+  await expect(first).not.toBeChecked();
+  await send('Add a caption too', 2);
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText('Additional caption');
+  await expect(first).not.toBeChecked();
+  await expect(card.getByRole('checkbox', { name: /Include edit 3/ })).toBeChecked();
+  await card.getByRole('button', { name: 'Accept selected (2)', exact: true }).click();
+  await expect(panel.getByText('Accepted 2 of 3 edits', { exact: true })).toHaveCount(1);
+  const slide = page.locator('.slide-canvas');
+  await expect(slide.getByText('Proposed subtitle', { exact: true })).toBeVisible();
+  await expect(slide.getByText('Additional caption', { exact: true })).toBeVisible();
+  await expect(slide.getByText('Initial heading')).toHaveCount(0);
+});
+
 test('Clippy receives quoted context, adds shapes and can undo an earlier turn independently', async ({
   page,
 }) => {

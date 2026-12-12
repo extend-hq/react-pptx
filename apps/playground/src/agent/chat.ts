@@ -264,10 +264,10 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     );
   };
 
-  const pending = new Map<PptxProposal, () => void>();
+  const pending = new Map<PptxProposal, { messageId: string; unsubscribe(): void }>();
   let decisions: string[] = [];
   const clearProposals = () => {
-    for (const [proposal, unsubscribe] of pending) {
+    for (const [proposal, { unsubscribe }] of pending) {
       unsubscribe();
       proposal.discard();
     }
@@ -276,6 +276,11 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   };
 
   const watchProposal = (proposal: PptxProposal, messageId: string) => {
+    const previous = pending.get(proposal);
+    if (previous) {
+      previous.unsubscribe();
+      replace(previous.messageId, (message) => ({ ...message, proposal: undefined }));
+    }
     const unsubscribe = proposal.subscribe(() => {
       const status = proposal.getStatus();
       if (status !== 'accepted' && status !== 'discarded') return;
@@ -299,7 +304,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       }));
       publish();
     });
-    pending.set(proposal, unsubscribe);
+    pending.set(proposal, { messageId, unsubscribe });
   };
 
   const applyEvent = (
@@ -462,7 +467,11 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       const mine = generation;
       const controller = new AbortController();
 
+      let updatedProposal: PptxProposal | undefined;
       const kit = createPptxAgent(store, {
+        onProposal: (proposal) => {
+          updatedProposal = proposal;
+        },
         turnId,
         edits: turn.readOnly ? 'off' : turn.proposeEdits ? 'propose' : 'apply',
         signal: controller.signal,
@@ -527,7 +536,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
         if (running?.controller === controller) {
           running = undefined;
         }
-        const proposal = kit.getProposal();
+        const proposal = updatedProposal?.status === 'open' ? updatedProposal : undefined;
         if (mine !== generation) {
           proposal?.discard();
           return;

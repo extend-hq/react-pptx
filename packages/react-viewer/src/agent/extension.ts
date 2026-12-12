@@ -1,5 +1,11 @@
 import type { PresentationDocument } from '@extend-ai/react-pptx-model';
-import { createPptxTools, type PptxToolsOptions, type PptxToolSession } from './tools';
+import type { PptxProposal } from './proposal';
+import {
+  createTurnTools,
+  type createPptxTools,
+  type PptxToolsOptions,
+  type PptxToolSession,
+} from './tools';
 import {
   callAgentTool,
   listAgentTools,
@@ -200,7 +206,26 @@ function createStream(
   };
 }
 
+// Only the pending review survives a turn. Tool calls and cancellation belong to one run.
+const reviews = new WeakMap<PptxToolSession, Map<string, PptxProposal>>();
+
+function rememberReview(session: PptxToolSession, key: string, proposal: PptxProposal) {
+  let open = reviews.get(session);
+  if (!open) {
+    open = new Map();
+    reviews.set(session, open);
+  }
+  if (open.get(key) === proposal) return;
+  open.set(key, proposal);
+  const unsubscribe = proposal.subscribe(() => {
+    if (proposal.status !== 'accepted' && proposal.status !== 'discarded') return;
+    unsubscribe();
+    if (open.get(key) === proposal) open.delete(key);
+  });
+}
+
 let nextTurn = 0;
+/** Compatible proposal turns on the same session continue the open review. */
 export function createPptxAgent(
   session: PptxToolSession,
   options: PptxAgentOptions = {},
@@ -208,7 +233,27 @@ export function createPptxAgent(
   const turnId =
     options.turnId ?? globalThis.crypto?.randomUUID?.() ?? `turn-${Date.now()}-${++nextTurn}`;
   const edits = options.readOnly ? 'off' : (options.edits ?? 'apply');
-  const kit = createPptxTools(session, { ...options, turnId, edits });
+  const key =
+    edits === 'propose' && !options.editTools?.length && !session.isReadOnly()
+      ? JSON.stringify([
+          options.commentAuthor ?? 'Assistant',
+          options.operations && [...new Set(options.operations)].sort(),
+          options.onRefusal,
+        ])
+      : undefined;
+  const kit = createTurnTools(
+    session,
+    {
+      ...options,
+      turnId,
+      edits,
+      onProposal(proposal) {
+        if (key !== undefined) rememberReview(session, key, proposal);
+        options.onProposal?.(proposal);
+      },
+    },
+    key === undefined ? undefined : reviews.get(session)?.get(key),
+  );
   const calls = new Map<string, Promise<AgentToolResult>>();
   let settled = false;
   const stream =

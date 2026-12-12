@@ -1,7 +1,14 @@
 export * from './tool';
 export * from './read';
 export * from './session';
-export * from './tools';
+export {
+  createPptxTools,
+  runPptxEdit,
+  type PptxToolsOptions,
+  type PptxToolSession,
+  type PptxEditTool,
+  type PptxEditOutcome,
+} from './tools';
 export * from './proposal';
 export {
   PptxEditError,

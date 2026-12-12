@@ -65,13 +65,27 @@ export type PptxToolSession = Pick<
   Partial<Pick<PptxAgentSession, 'subscribe' | 'applyPackage'>>;
 
 export function createPptxTools(session: PptxToolSession, options: PptxToolsOptions = {}) {
-  let proposal: PptxProposal | undefined;
+  return createTurnTools(session, options);
+}
+
+export function createTurnTools(
+  session: PptxToolSession,
+  options: PptxToolsOptions,
+  previous?: PptxProposal,
+) {
   const proposing = options.edits === 'propose';
   const contract = toolContract(options.operations, options.onRefusal, proposing);
   const allowed = options.operations ? new Set(contract.enabled) : undefined;
   const writing = contract.enabled.length > 0 && options.edits !== 'off' && !session.isReadOnly();
-  let observed = session.getRevision();
-  const current = () => (proposal?.getStatus() === 'open' ? proposal : session);
+  let proposal = proposing && writing ? previous : undefined;
+  const current = () => (proposal?.status === 'open' ? proposal : session);
+  let observed = current().getRevision();
+  let syncedRevision: number | undefined;
+  let refreshing: Promise<void> | undefined;
+  function startProposal(turnId?: string) {
+    syncedRevision = session.getRevision();
+    proposal = session.createProposal(turnId);
+  }
   const tools: AgentTool[] = [];
   function add(
     name: string,
@@ -110,6 +124,18 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
           }
           for (const key of schema.required ?? [])
             if (!Object.hasOwn(args, key)) throw new Error('Missing argument: ' + key);
+          if (proposal?.status === 'accepting') throw new Error('The proposal is being accepted.');
+          if (proposal?.status === 'open' && syncedRevision !== session.getRevision()) {
+            const revision = session.getRevision();
+            refreshing ??= proposal.rebase().finally(() => {
+              refreshing = undefined;
+            });
+            await refreshing;
+            options.signal?.throwIfAborted();
+            if (revision !== session.getRevision() || proposal.status !== 'open')
+              throw new Error('The presentation changed. Read it again before editing.');
+            syncedRevision = revision;
+          }
           const result = await run(args, context?.turnId ?? options.turnId);
           if (name === 'pptx_edit') {
             const reply = result as AgentToolResult;
@@ -185,7 +211,7 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
       if (expectedRevision !== current().getRevision())
         throw new Error('The presentation changed. Read it again before editing.');
       const fresh = proposing && proposal?.getStatus() !== 'open';
-      if (fresh) proposal = session.createProposal(turnId);
+      if (fresh) startProposal(turnId);
       const target = current();
       try {
         const outcome = await target.apply(ops, {
@@ -225,7 +251,7 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
         async ({ revision, ...input }, turnId) => {
           if (session.isReadOnly()) throw new Error('The presentation is read only.');
           if (options.edits === 'propose' && proposal?.getStatus() !== 'open')
-            proposal = session.createProposal(turnId);
+            startProposal(turnId);
           const target = current();
           const result = await target.applyPackage!(
             editor.name,
