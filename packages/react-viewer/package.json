@@ -51,7 +51,7 @@
     }
   },
   "devDependencies": {
-    "@extend-ai/agent-core": "github:extend-hq/duke-office#136b5e58ea139d842efb928eb38b6703b05c81f9&path:packages/agent-core",
+    "@extend-ai/agent-core": "github:extend-hq/duke-office#5610f25c516b814c0ae9fdb0e6208cf2a620af93&path:packages/agent-core",
     "@extend-ai/office-fonts": "https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz",
     "@tanstack/react-virtual": "^3.13.12",
     "@tanstack/virtual-core": "^3.13.12",

@@ -1,4 +1,4 @@
-import { bindAgentTools, type AgentToolSet, type AgentToolStreamEvent } from '@extend-ai/agent-core';
+import { createToolTurn, type AgentToolSet, type AgentToolStreamEvent, type AgentToolTurn } from '@extend-ai/agent-core';
 import type { PresentationDocument } from '@extend-ai/react-pptx-model';
 import type { PptxProposal } from './proposal';
 import {
@@ -7,7 +7,7 @@ import {
   type PptxToolsOptions,
   type PptxToolSession,
 } from './tools';
-import { errorResult, type AgentToolResult } from './tool';
+import { errorResult } from './tool';
 import { revealWords, countWords } from './stream-words';
 import { changedSpan, previewChanges, previewModel } from './preview';
 import type { PptxChange } from './ops';
@@ -50,8 +50,7 @@ function createStream(
   session: PptxToolSession,
   { signal, onStreamText, animateWords = true, operations }: PptxAgentOptions,
   observed: () => number,
-  calls: Map<string, Promise<AgentToolResult>>,
-  close: () => void,
+  turn: AgentToolTurn,
 ): PptxAgentStream & { finishInput(id: string): Promise<void> } {
   const inputs = new Map<string, string>();
   const allowed = operations ? new Set(operations) : undefined;
@@ -124,7 +123,7 @@ function createStream(
   function settle() {
     if (settled) return;
     settled = true;
-    close();
+    turn.settle();
     signal?.removeEventListener('abort', settle);
     unsubscribe?.();
     inputs.clear();
@@ -150,20 +149,12 @@ function createStream(
       });
     },
     handle(event) {
-      if (settled) return;
+      if (!turn.observe(event)) return;
       const { id } = event;
       if (event.type === 'tool-result' || event.type === 'tool-abandoned') {
-        if (!calls.has(id)) {
-          const result =
-            event.type === 'tool-result'
-              ? event.result
-              : errorResult('The tool call was abandoned.');
-          calls.set(id, Promise.resolve(result));
-        }
         if (inputs.delete(id)) flush();
         return;
       }
-      if (calls.has(id)) return;
       if (event.type === 'tool-start') {
         if (event.name === 'pptx_edit') inputs.set(id, '');
         return;
@@ -242,26 +233,24 @@ export function createPptxAgent(
     },
     key === undefined ? undefined : reviews.get(session)?.get(key),
   );
-  const calls = new Map<string, Promise<AgentToolResult>>();
-  let settled = false;
+  const turn = createToolTurn();
   const stream =
     options.streaming && edits === 'apply' && kit.tools.some((t) => t.name === 'pptx_edit')
-      ? createStream(session, options, kit.getObservedRevision, calls, () => {
-          settled = true;
-          calls.clear();
-        })
+      ? createStream(session, options, kit.getObservedRevision, turn)
       : undefined;
-  const bound = bindAgentTools(kit.tools, async (tool, input, context) => {
+  const bound = turn.bind(kit.tools, async (tool, input, context) => {
     const id = context.toolCallId;
     if (id !== undefined && stream) await stream.finishInput(id);
-    if (settled || options.signal?.aborted) return errorResult('The turn was stopped.');
+    if (options.signal?.aborted) return errorResult('The turn was stopped.');
+    const stopped = turn.cancellation(id);
+    if (stopped) return stopped;
     const result = await tool.execute(input, {
       ...context,
       turnId: options.turnId ?? context.turnId ?? turnId,
     });
     if (id !== undefined) stream?.handle({ type: 'tool-result', id, result });
     return result;
-  }, calls);
+  });
   return {
     ...kit,
     ...bound,

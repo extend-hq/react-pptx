@@ -146,6 +146,8 @@ All edits start selected. `accept()` applies the selection and rejects unchecked
 
 Enable `streaming: true` and forward tool events from the harness to `kit.stream.handle`. Keep the same ID for input deltas and execution. If supplying a revision, send it first. Put `text` or `replace` after the target fields, including bounds for a new text box. A provider that sends only complete inputs can still execute the tools.
 
+Use a fresh ID for each new call. Retrying a completed ID returns the cached result. After `tool-abandoned`, the same ID cannot start an edit. Calling `settle()` closes the turn to further calls.
+
 ```ts
 const liveKit = createPptxAgent(session, { streaming: true, signal });
 const stream = liveKit.stream;

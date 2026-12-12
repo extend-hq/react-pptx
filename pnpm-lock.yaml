@@ -184,8 +184,8 @@ importers:
   packages/react-viewer:
     devDependencies:
       '@extend-ai/agent-core':
-        specifier: github:extend-hq/duke-office#136b5e58ea139d842efb928eb38b6703b05c81f9&path:packages/agent-core
-        version: https://codeload.github.com/extend-hq/duke-office/tar.gz/136b5e58ea139d842efb928eb38b6703b05c81f9#path:packages/agent-core
+        specifier: github:extend-hq/duke-office#5610f25c516b814c0ae9fdb0e6208cf2a620af93&path:packages/agent-core
+        version: https://codeload.github.com/extend-hq/duke-office/tar.gz/5610f25c516b814c0ae9fdb0e6208cf2a620af93#path:packages/agent-core
       '@extend-ai/office-fonts':
         specifier: https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz
         version: https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz
@@ -746,8 +746,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@extend-ai/agent-core@https://codeload.github.com/extend-hq/duke-office/tar.gz/136b5e58ea139d842efb928eb38b6703b05c81f9#path:packages/agent-core':
-    resolution: {path: packages/agent-core, tarball: https://codeload.github.com/extend-hq/duke-office/tar.gz/136b5e58ea139d842efb928eb38b6703b05c81f9}
+  '@extend-ai/agent-core@https://codeload.github.com/extend-hq/duke-office/tar.gz/5610f25c516b814c0ae9fdb0e6208cf2a620af93#path:packages/agent-core':
+    resolution: {path: packages/agent-core, tarball: https://codeload.github.com/extend-hq/duke-office/tar.gz/5610f25c516b814c0ae9fdb0e6208cf2a620af93}
     version: 0.1.0
 
   '@extend-ai/office-fonts@https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz':
@@ -4232,7 +4232,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.1':
     optional: true
 
-  '@extend-ai/agent-core@https://codeload.github.com/extend-hq/duke-office/tar.gz/136b5e58ea139d842efb928eb38b6703b05c81f9#path:packages/agent-core': {}
+  '@extend-ai/agent-core@https://codeload.github.com/extend-hq/duke-office/tar.gz/5610f25c516b814c0ae9fdb0e6208cf2a620af93#path:packages/agent-core': {}
 
   '@extend-ai/office-fonts@https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz': {}
 
