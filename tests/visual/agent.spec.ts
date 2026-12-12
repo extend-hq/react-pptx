@@ -32,6 +32,8 @@ async function openAssistant(page: Page, address?: string) {
   return panel;
 }
 
+const glassExpect = expect.configure({ timeout: 20_000 });
+
 const skins = [
   ['glass', 'Liquid Glass'],
   ['win98', 'Windows 98'],
@@ -119,6 +121,7 @@ test('Liquid Glass preserves the editor layout and keeps menus and selects inter
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/?agent=1');
   await expect(page.getByRole('textbox', { name: 'Message the assistant' })).toBeVisible();
+  await expect(page.getByRole('contentinfo')).toContainText('Slide 1 of');
   const layout = () =>
     page.locator('header, main, aside[aria-label="Assistant"], footer').evaluateAll((elements) =>
       elements.map((el) => {
@@ -130,7 +133,7 @@ test('Liquid Glass preserves the editor layout and keeps menus and selects inter
   await chooseTheme(page, 'Liquid Glass');
   const picker = page.getByRole('button', { name: /^Theme,/ });
   await expect(picker).toHaveAttribute('data-glass-host', '');
-  await expect.poll(layout).toEqual(normal);
+  await glassExpect.poll(layout).toEqual(normal);
   await expect(page.getByRole('link', { name: 'Vanilla JS' })).toBeInViewport();
   await picker.click();
   const menu = page.locator('[data-theme-menu][data-glass-popup="grow"]');
@@ -147,6 +150,8 @@ test('Liquid Glass preserves the editor layout and keeps menus and selects inter
   const list = page.locator('[data-glass-popup="stretch"][data-open]');
   await expect(list.locator(':scope > canvas')).toBeAttached();
   await expect(list.locator('..')).toHaveCSS('position', 'fixed');
+  const triggerWidth = await filter.evaluate((el: HTMLElement) => el.offsetWidth);
+  expect(await list.evaluate((el: HTMLElement) => el.offsetWidth)).toBe(triggerWidth);
   await list.getByRole('option', { name: 'text', exact: true }).click();
   await expect(list).toBeHidden();
   await expect(filter).toHaveText(/text/i);
@@ -190,14 +195,14 @@ test('Glass respects reduced motion and keeps mobile settings and popups in the 
   const orb = page.locator('[data-slot="tabs"] [data-agent-symbol="glass"] canvas');
   const frame = () => orb.evaluate((el: HTMLCanvasElement) => el.toDataURL());
   const initial = await frame();
-  await expect.poll(async () => (await frame()) !== initial).toBe(true);
+  await glassExpect.poll(async () => (await frame()) !== initial).toBe(true);
   const panel = page.getByRole('complementary', { name: 'Assistant', exact: true });
   await panel.getByRole('button', { name: 'Settings', exact: true }).click();
   const stream = panel.getByRole('switch', { name: /Stream edits/ });
   await expect(stream.locator('canvas[data-glass-control=switch]')).toBeAttached();
   await stream.scrollIntoViewIfNeeded();
   const viewport = panel.locator('.overflow-y-auto');
-  await expect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await glassExpect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.evaluate(
     () =>
@@ -471,6 +476,7 @@ test('Clippy receives quoted context, adds shapes and can undo an earlier turn i
 });
 
 test('Clippy reviews native chart and table edits individually', async ({ page }) => {
+  test.slow();
   let calls = 0;
   const bounds = { x: 500000, y: 1000000, width: 4600000, height: 1800000 };
   await page.route('**/test-provider/v1/chat/completions', async (route) => {

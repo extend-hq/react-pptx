@@ -23,7 +23,7 @@ export function PopupGlass({ opening, children }: { opening: "grow" | "stretch";
 
   const parts = useMemo(() => {
     if (!enabled || !kit) return null;
-    const popup = kit.createMorph(false, opening, "top");
+    const popup = kit.createMorph(opening === "stretch", opening, "top");
     popup.setTempo("quick");
     return {
       anchor: <kit.GlassPopupAnchor popup={popup} />,
