@@ -34,3 +34,7 @@ The `@extend-ai/react-pptx/vanilla` entry bundles [Preact](https://preactjs.com/
 (MIT License, Copyright (c) 2015-present Jason Miller) so the viewer runs
 without React. Its license is included in the published package at
 `dist/preact-license.txt`.
+
+## Agent SDK
+
+The agent entry bundles fflate for ZIP updates and @xmldom/xmldom for XML editing in browsers and Node. Their license texts are included in `THIRD_PARTY_LICENSES/fflate.txt` and `THIRD_PARTY_LICENSES/xmldom.txt`.

@@ -333,3 +333,9 @@
 .slide-thumb-preview > * {
   display: block;
 }
+
+@media (max-width: 1000px) {
+  .slide-canvas .rpv-viewport {
+    padding: 12px;
+  }
+}

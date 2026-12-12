@@ -6,7 +6,6 @@ import {
   setWasmSource,
   type ParsedPresentation,
   type PresentationSearchResult,
-  type PresentationSource,
   type PptxViewerController,
   type ViewerMode,
   type ViewerZoomLevel,
@@ -14,6 +13,7 @@ import {
   usePptxViewerThumbnails,
 } from '@extend-ai/react-pptx';
 import {
+  Code,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -41,8 +41,22 @@ import {
   Upload,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
+import { useSkin } from '@/skins/skin';
+import { ThemeMenu } from '@/skins/theme-menu';
+import { Glass } from '@/skins/glass';
 import { BlockInspector } from '@/BlockInspector';
 import { ObjectEditor } from '@/ObjectEditor';
+import { AgentToggle } from '@/agent/agent-toggle';
+import { useAgentPreview } from '@/agent/use-agent-chat';
+import { AgentPanel } from '@/agent/agent-panel';
+import type { AgentKeys } from '@/agent/settings';
+import {
+  getPptxViewContext,
+  revealPptxTarget,
+  indexPptxBlocks,
+  type PptxBlockTarget,
+  type PptxViewContext,
+} from '@extend-ai/react-pptx/agent';
 import { usePptxEditing } from '@/lib/use-pptx-editing';
 import {
   RibbonButton,
@@ -99,6 +113,7 @@ const MIN_ZOOM = 10;
 const MAX_ZOOM = 400;
 const ZOOM_STEP = 10;
 const THUMBNAIL_WIDTH = 168;
+const RAIL_GUTTERS = 44;
 const THUMBNAIL_ROW_ESTIMATE = 112;
 const THUMBNAIL_OVERSCAN = 1;
 const THUMBNAIL_PREFETCH = 2;
@@ -190,14 +205,9 @@ function usePlayground() {
 /* -------------------------------------------------------------------------- */
 
 function TitleBar() {
-  const {
-    downloadOriginal,
-    fileName,
-    openFilePicker,
-    parsed,
-    readOnly,
-    editingReady,
-  } = usePlayground();
+  const skin = useSkin();
+  const { downloadOriginal, fileName, openFilePicker, parsed, readOnly, editingReady } =
+    usePlayground();
   const { resolvedTheme, setTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
   const titleButton = 'h-7 text-[13px] font-normal sm:h-7';
@@ -220,12 +230,23 @@ function TitleBar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        <Button className={titleButton} onClick={openFilePicker} size="sm" variant="ghost">
+        <Button
+          glass="action"
+          aria-label="Open"
+          title="Open"
+          className={titleButton}
+          onClick={openFilePicker}
+          size="sm"
+          variant="ghost"
+        >
           <FolderOpen />
           Open
         </Button>
         <Button
           className={titleButton}
+          glass="action"
+          aria-label="Download"
+          title="Download"
           disabled={!parsed || !editingReady}
           onClick={downloadOriginal}
           size="sm"
@@ -234,23 +255,40 @@ function TitleBar() {
           <Download />
           Download
         </Button>
-        <RibbonDivider />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="size-7 sm:size-7"
-                onClick={() => setTheme(isDark ? 'light' : 'dark')}
-                size="icon-sm"
-                variant="ghost"
-              />
-            }
-          >
-            {isDark ? <Sun /> : <Moon />}
-          </TooltipTrigger>
-          <TooltipPopup side="bottom">{isDark ? 'Light mode' : 'Dark mode'}</TooltipPopup>
-        </Tooltip>
+        <Button
+          glass="action"
+          className={titleButton}
+          aria-label="Vanilla JS"
+          title="Vanilla JS"
+          size="sm"
+          variant="ghost"
+          render={<a href="/vanilla.html" />}
+        >
+          <Code />
+          Vanilla JS
+        </Button>
+        {skin === 'default' && (
+          <>
+            <RibbonDivider />
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                    className="size-7 sm:size-7"
+                    onClick={() => setTheme(isDark ? 'light' : 'dark')}
+                    size="icon-sm"
+                    variant="ghost"
+                  />
+                }
+              >
+                {isDark ? <Sun /> : <Moon />}
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{isDark ? 'Light mode' : 'Dark mode'}</TooltipPopup>
+            </Tooltip>
+          </>
+        )}
+        <ThemeMenu />
       </div>
     </header>
   );
@@ -696,7 +734,8 @@ function DeveloperRibbon() {
   );
 }
 
-function Ribbon() {
+function Ribbon({ children }: { children: React.ReactNode }) {
+  const skin = useSkin();
   const { readOnly, setReadOnly, viewOnly } = usePlayground();
   const [tab, setTab] = React.useState<RibbonTab>('Home');
   const panelClass = 'flex items-center';
@@ -708,22 +747,25 @@ function Ribbon() {
       value={tab}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <div className="min-w-0 overflow-x-auto [scrollbar-width:none]">
-          <TabsList
-            className="h-8 gap-0.5 p-0 *:data-[slot=tab-indicator]:bg-brand *:data-[slot=tabs-tab]:hover:bg-black/5 dark:*:data-[slot=tabs-tab]:hover:bg-white/5"
-            variant="underline"
-          >
-            {RIBBON_TABS.map((name) => (
-              <TabsTab
-                className="h-7 grow-0 rounded-sm px-2.5 text-[13px] font-normal text-foreground/75 hover:text-foreground data-active:font-semibold data-active:text-brand"
-                key={name}
-                value={name}
-              >
-                {name}
-              </TabsTab>
-            ))}
-          </TabsList>
-        </div>
+        <TabsList
+          data-glass-host={skin === 'glass' ? '' : undefined}
+          className="h-8 gap-0.5 p-0 *:data-[slot=tab-indicator]:bg-brand *:data-[slot=tabs-tab]:hover:bg-black/5 dark:*:data-[slot=tabs-tab]:hover:bg-white/5"
+          variant="underline"
+        >
+          <Glass kind="tabs" value={tab} />
+          {RIBBON_TABS.map((name) => (
+            <TabsTab
+              className="h-7 grow-0 rounded-sm px-2.5 text-[13px] font-normal text-foreground/75 hover:text-foreground data-active:font-semibold data-active:text-brand"
+              key={name}
+              value={name}
+            >
+              {skin === 'glass' && name === tab && (
+                <span aria-hidden="true" data-glass-highlight="" />
+              )}
+              {name}
+            </TabsTab>
+          ))}
+        </TabsList>
         <div className="ms-auto flex shrink-0 items-center">
           <RibbonToggle
             checked={readOnly}
@@ -731,9 +773,11 @@ function Ribbon() {
             label="Read only"
             onCheckedChange={setReadOnly}
           />
+          {children}
         </div>
       </div>
       <div className="mt-1 flex h-11 items-center overflow-x-auto rounded-lg border bg-background px-2 shadow-xs/5 [scrollbar-width:none]">
+        <Glass kind="tools" />
         <TabsPanel className={panelClass} value="Home">
           <HomeRibbon />
         </TabsPanel>
@@ -769,7 +813,7 @@ function SlideRail() {
     enabled: slideCount > 0,
     estimateSize: () => THUMBNAIL_ROW_ESTIMATE,
     getScrollElement: () => scrollRef.current,
-    initialRect: { height: 640, width: THUMBNAIL_WIDTH + 40 },
+    initialRect: { height: 640, width: THUMBNAIL_WIDTH + RAIL_GUTTERS },
     overscan: THUMBNAIL_OVERSCAN,
     paddingStart: 6,
     paddingEnd: 12,
@@ -787,7 +831,16 @@ function SlideRail() {
   );
   const { thumbnails } = usePptxViewerThumbnails(controller, {
     renderWindow,
-    resolution: { maxWidth: THUMBNAIL_WIDTH, maxHeight: 126 },
+    resolution: {
+      maxWidth: Math.max(
+        52,
+        Math.min(
+          THUMBNAIL_WIDTH,
+          (virtualizer.scrollRect?.width ?? THUMBNAIL_WIDTH + RAIL_GUTTERS) - RAIL_GUTTERS,
+        ),
+      ),
+      maxHeight: 126,
+    },
   });
 
   React.useEffect(() => {
@@ -798,7 +851,7 @@ function SlideRail() {
   return (
     <nav
       aria-label="Slide thumbnails"
-      className="flex w-[208px] shrink-0 flex-col"
+      className="flex w-[clamp(96px,16vw,212px)] shrink-0 flex-col"
       id="playground-slide-thumbnails"
     >
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
@@ -893,6 +946,7 @@ function StatusButton({
           />
         }
       >
+        <Glass kind="button" />
         {children}
       </TooltipTrigger>
       <TooltipPopup side="top">{label}</TooltipPopup>
@@ -907,18 +961,18 @@ function StatusBar() {
 
   return (
     <footer className="flex h-7 shrink-0 items-center gap-4 bg-chrome px-3 text-[11px] text-foreground/70">
-      <span className="tabular-nums">
+      <span className="truncate tabular-nums">
         {hasDeck ? `Slide ${p.slide + 1} of ${p.slideCount}` : 'Opening presentation…'}
       </span>
       {hasDeck ? (
         <span className="hidden sm:inline">{p.parsed?.document.format.toUpperCase()}</span>
       ) : null}
-      <span className="flex items-center gap-1.5">
+      <span className="hidden items-center gap-1.5 sm:flex">
         {hasDeck ? null : <Spinner className="size-3" />}
         {hasDeck ? 'Ready' : 'Loading…'}
       </span>
       <div className="flex-1" />
-      <div className="flex items-center gap-0.5">
+      <div className="hidden items-center gap-0.5 md:flex">
         <StatusButton
           active={p.notesOpen}
           label="Speaker notes"
@@ -935,7 +989,7 @@ function StatusBar() {
           <PanelLeft />
         </StatusButton>
       </div>
-      <div className="flex items-center gap-0.5">
+      <div className="hidden items-center gap-0.5 md:flex">
         <StatusButton active={p.mode === 'slide'} label="Normal" onClick={() => p.setMode('slide')}>
           <RectangleHorizontal />
         </StatusButton>
@@ -964,8 +1018,9 @@ function StatusBar() {
           <Minus className="size-3!" />
         </StatusButton>
         <Slider
-          aria-label="Zoom"
-          className="w-24 **:data-[slot=slider-control]:min-w-0 **:data-[slot=slider-indicator]:bg-foreground/40 **:data-[slot=slider-thumb]:size-3 sm:**:data-[slot=slider-thumb]:size-3"
+          data-zoom-slider=""
+          getAriaLabel={() => 'Zoom level'}
+          className="shrink-0 **:data-[slot=slider-control]:min-w-0 **:data-[slot=slider-indicator]:bg-foreground/40 **:data-[slot=slider-thumb]:size-3 sm:**:data-[slot=slider-thumb]:size-3"
           max={MAX_ZOOM}
           min={MIN_ZOOM}
           onValueChange={(value) =>
@@ -1019,12 +1074,22 @@ export function App() {
     name: DEFAULT_SAMPLE.file,
     source: DEFAULT_SAMPLE.source,
   });
-  const [source, setSource] = React.useState<PresentationSource>(DEFAULT_SAMPLE.source);
+  const [agentOpen, setAgentVisible] = React.useState(
+    () => new URLSearchParams(window.location.search).get('agent') === '1',
+  );
+  function setAgentOpen(open: boolean) {
+    const url = new URL(window.location.href);
+    if (open) url.searchParams.set('agent', '1');
+    else url.searchParams.delete('agent');
+    window.history.replaceState(window.history.state, '', url);
+    setAgentVisible(open);
+  }
+  const [keys, setKeys] = React.useState<AgentKeys>({ openai: '', anthropic: '', google: '' });
+  const [selectedBlock, setSelectedBlock] = React.useState<string>();
   const [mode, setMode] = React.useState<ViewerMode>('slide');
   const [zoom, setZoom] = React.useState<ViewerZoomLevel>('fit-page');
   const [resolvedZoom, setResolvedZoom] = React.useState(100);
   const [slide, setSlide] = React.useState(0);
-  const [slideCount, setSlideCount] = React.useState(0);
   const [search, setSearchValue] = React.useState('');
   const [results, setResults] = React.useState<readonly PresentationSearchResult[]>([]);
   const [activeResult, setActiveResult] = React.useState<number | null>(null);
@@ -1037,42 +1102,84 @@ export function App() {
   const [dragging, setDragging] = React.useState(false);
   const [parsed, setParsed] = React.useState<ParsedPresentation | null>(null);
   const [readOnly, setReadOnly] = React.useState(false);
-  const pendingEditRenderRef = React.useRef<(() => void) | null>(null);
-  const finishEditRender = React.useCallback(() => {
-    pendingEditRenderRef.current?.();
-    pendingEditRenderRef.current = null;
-  }, []);
-  const applyEditedPresentation = React.useCallback(
-    (next: ParsedPresentation) =>
-      new Promise<void>((resolve) => {
-        pendingEditRenderRef.current?.();
-        pendingEditRenderRef.current = resolve;
-        setSource(next);
+  const lastSelection = React.useRef<{
+    parsed: ParsedPresentation;
+    slide: number;
+    targets: PptxBlockTarget[];
+  } | null>(null);
+  const context = (): PptxViewContext | undefined => {
+    const root = blockRootRef.current;
+    if (!root || !parsed) return;
+    const result = getPptxViewContext(root, parsed.document, slide + 1, selectedBlock);
+    const last = lastSelection.current;
+    if (result.selection.some((t) => t.find)) {
+      lastSelection.current = { parsed, slide, targets: result.selection };
+    } else if (
+      last?.parsed === parsed &&
+      last.slide === slide &&
+      document.activeElement?.closest('aside[aria-label="Assistant"]')
+    ) {
+      result.selection = last.targets;
+    } else lastSelection.current = null;
+    return result;
+  };
+  React.useEffect(() => {
+    const root = blockRootRef.current;
+    if (!root || !agentOpen) return;
+    const capture = () => {
+      if (root.contains(window.getSelection()?.anchorNode ?? null)) context();
+    };
+    root.addEventListener('pointerup', capture);
+    root.addEventListener('keyup', capture);
+    return () => {
+      root.removeEventListener('pointerup', capture);
+      root.removeEventListener('keyup', capture);
+    };
+  }, [agentOpen, parsed, slide, selectedBlock]);
+  const reveal = (target: PptxBlockTarget, select = false) => {
+    const hit = parsed && indexPptxBlocks(parsed.document).get(target.block);
+    const controller = viewer.controller;
+    if (!hit || !controller || !parsed) return false;
+    if (hit.block.kind === 'note') setNotesOpen(true);
+    void Promise.resolve(controller.goToSlide(hit.block.slide - 1)).then(() =>
+      requestAnimationFrame(() => {
+        const root = blockRootRef.current;
+        if (root) revealPptxTarget(root, parsed.document, target, select);
       }),
-    [],
-  );
-  const editing = usePptxEditing(opened, applyEditedPresentation);
-  React.useEffect(() => finishEditRender, [finishEditRender]);
+    );
+    return true;
+  };
+  const editing = usePptxEditing(opened, {
+    isReadOnly: () => readOnly || presenting,
+    view: {
+      getContext: context,
+      getSelection: () =>
+        context()
+          ?.selection.map((t) => t.find ?? t.block)
+          .join(' · ') || undefined,
+      reveal: (block) => reveal({ block }),
+      revealTarget: (target) => reveal(target),
+      select: (target) => reveal(target, true),
+    },
+  });
+  const streamed = useAgentPreview(editing.session);
+  const preview = readOnly || presenting ? undefined : streamed;
+  const viewerSource = preview ?? editing.session?.getParsed();
   // Only PowerPoint packages can be edited and saved; every other format is view only.
   const viewOnly = !!parsed && parsed.document.format !== 'pptx';
 
-  const open = React.useCallback(
-    (next: OpenedFile, cacheBust = false) => {
-      finishEditRender();
-      setParsed(null);
-      setSlideCount(0);
-      setSlide(0);
-      setSearchValue('');
-      setActiveResult(null);
-      setOpened(next);
-      setSource(
-        typeof next.source === 'string' && cacheBust
-          ? `${next.source}?t=${Date.now()}`
-          : next.source,
-      );
-    },
-    [finishEditRender],
-  );
+  const open = React.useCallback((next: OpenedFile, cacheBust = false) => {
+    setSelectedBlock(undefined);
+    setParsed(null);
+    setSlide(0);
+    setSearchValue('');
+    setActiveResult(null);
+    setOpened(
+      typeof next.source === 'string' && cacheBust
+        ? { ...next, source: next.source + '?t=' + Date.now() }
+        : next,
+    );
+  }, []);
 
   const openFile = React.useCallback(
     (file?: File) => {
@@ -1172,7 +1279,7 @@ export function App() {
     parsed,
     fileName: opened.name,
     slide,
-    slideCount,
+    slideCount: parsed?.document.slides.length ?? 0,
     mode,
     setMode,
     zoom,
@@ -1265,7 +1372,13 @@ export function App() {
         />
 
         <TitleBar />
-        <Ribbon />
+        <Ribbon>
+          <AgentToggle
+            store={editing.session}
+            open={agentOpen && !!editing.session}
+            onOpenChange={setAgentOpen}
+          />
+        </Ribbon>
 
         {editing.error && (
           <div role="alert" className="px-3 pb-2 text-sm text-destructive-foreground">
@@ -1274,7 +1387,7 @@ export function App() {
         )}
         {!readOnly && (
           <div
-            className="h-6 shrink-0 truncate px-3 pb-2 text-xs text-muted-foreground"
+            className="hidden h-6 shrink-0 truncate px-3 pb-2 text-xs text-muted-foreground sm:block"
             role="status"
           >
             {viewOnly
@@ -1297,32 +1410,36 @@ export function App() {
             data-mode={mode}
           >
             <div ref={blockRootRef} className="h-full min-h-0">
-              <ReactPptxViewer
-                ref={viewer.ref}
-                source={source}
-                mode={mode}
-                zoom={zoom}
-                slideIndex={slide}
-                showDiagnostics={diagnostics && !presenting}
-                showNotes={notesOpen && !presenting}
-                showSlideLabels={slideLabels && !presenting}
-                virtualization={VIRTUALIZATION}
-                searchQuery={search}
-                activeSearchResult={activeResult}
-                onLoad={(next) => {
-                  setParsed(next);
-                  setSlideCount(next.document.slides.length);
-                }}
-                onSlideChange={setSlide}
-                onReady={finishEditRender}
-                onSearchResults={setResults}
-                onZoomChange={(state) => setResolvedZoom(state.resolvedZoom)}
-                onError={(error) => {
-                  finishEditRender();
-                  console.error(error);
-                }}
-                height="100%"
-              />
+              {viewerSource && (
+                <ReactPptxViewer
+                  ref={viewer.ref}
+                  source={viewerSource}
+                  mode={mode}
+                  zoom={zoom}
+                  slideIndex={slide}
+                  showDiagnostics={diagnostics && !presenting}
+                  showNotes={notesOpen && !presenting}
+                  showSlideLabels={slideLabels && !presenting}
+                  virtualization={VIRTUALIZATION}
+                  searchQuery={search}
+                  activeSearchResult={activeResult}
+                  onReady={() => {
+                    if (!preview) setParsed(viewerSource);
+                  }}
+                  onSlideChange={setSlide}
+                  onSearchResults={setResults}
+                  onZoomChange={(state) => setResolvedZoom(state.resolvedZoom)}
+                  onError={(error) => {
+                    console.error(error);
+                  }}
+                  height="100%"
+                />
+              )}
+              {!editing.ready && !editing.error && (
+                <div role="status" className="grid h-full place-content-center">
+                  <Spinner />
+                </div>
+              )}
             </div>
           </div>
           <ObjectEditor
@@ -1332,10 +1449,11 @@ export function App() {
             }
             rootRef={blockRootRef}
             parsed={parsed}
-            disabled={readOnly || viewOnly || presenting || !editing.ready}
+            disabled={readOnly || viewOnly || presenting || !!preview || !editing.ready}
             busy={editing.busy}
             revision={editing.revision}
             slideIndex={mode === 'slide' ? slide : undefined}
+            onSelectionChange={setSelectedBlock}
             onEdit={editing.update}
           />
           {blocksOpen && parsed ? (
@@ -1347,6 +1465,17 @@ export function App() {
               onClose={() => setBlocksOpen(false)}
             />
           ) : null}
+          {agentOpen && editing.session && (
+            <AgentPanel
+              store={editing.session}
+              keys={keys}
+              onKeyChange={(provider, key) =>
+                setKeys((previous) => ({ ...previous, [provider]: key }))
+              }
+              readOnly={readOnly || viewOnly || presenting}
+              onClose={() => setAgentOpen(false)}
+            />
+          )}
         </main>
 
         <StatusBar />

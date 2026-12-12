@@ -254,6 +254,7 @@ export interface ObjectAction {
 }
 
 export interface BaseSlideNode {
+  placeholderType?: string;
   id: string;
   name?: string;
   transform: Transform;

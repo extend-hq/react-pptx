@@ -1169,7 +1169,7 @@ export class NormalizedPresentationViewer {
   updatePresentation(next: PresentationDocument): boolean {
     if (this.destroyed) return false;
     const previous = this.presentation;
-    const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
     if (
       previous.format !== next.format ||
       !equal(previous.size, next.size) ||
@@ -1203,6 +1203,7 @@ export class NormalizedPresentationViewer {
     const changes = new Map<number, number[]>();
     for (const [index, slide] of next.slides.entries()) {
       const old = previous.slides[index]!;
+      if (old === slide) continue;
       const { nodes: oldNodes, ...oldProperties } = old;
       const { nodes, ...properties } = slide;
       if (!equal(oldProperties, properties) || oldNodes.length !== nodes.length) return false;
