@@ -26,6 +26,187 @@ during SSR is safe.
 Unknown or degraded content is surfaced through `onWarning` and `showDiagnostics` rather
 than silently removed.
 
+## Agent SDK
+
+Import `@extend-ai/react-pptx/agent` in a browser or Node process. A session owns the current PPTX bytes, parsed model and undo history. Supply the tool definitions to your harness, include the kit's instructions in its system prompt, and dispatch calls through the same kit.
+
+```ts
+import {
+  openPptxSession, createPptxAgent,
+} from '@extend-ai/react-pptx/agent';
+
+const session = await openPptxSession(bytes);
+const kit = createPptxAgent(session, { edits: 'propose' });
+const { tools } = kit.listTools();
+const system = kit.instructions;
+
+async function runTool(name: string, input: unknown, toolCallId: string) {
+  return kit.callTool(name, input, toolCallId);
+}
+```
+
+Create a kit per assistant turn and give each call a distinct ID. Repeating an ID within a turn returns the same result. For a lower-level integration, use `createPptxTools`, `listAgentTools` and `callAgentTool`. Each definition has a name, description and JSON Schema. Each result has MCP-style `content`, optional `structuredContent` and an error flag on failure. The SDK has no React or model-provider dependency. In Node, supply the parser bytes once before opening a session.
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { setWasmSource } from '@extend-ai/react-pptx/agent';
+
+setWasmSource(await readFile(new URL(import.meta.resolve('@extend-ai/react-pptx/pptx_wasm_bg.wasm'))));
+```
+
+| Tool | PowerPoint behavior |
+| --- | --- |
+| `pptx_read` | Read a slide, the outline, or the deck in order. Results include slide size, object bounds, paragraph and cell targets, and speaker notes. Run styles are included by default. Pass `formatting: false` for a shorter read. Continue a bounded read with `next` as `from`. |
+| `pptx_find` | Search for text and return matching block IDs, excerpts and slide numbers. |
+| `pptx_edit` | Send an ordered `ops` array. The kit checks the last observed revision automatically. You can also supply `revision` explicitly. Slides are numbered from one and bounds use integer EMUs (914,400 per inch). |
+
+### Agent contract
+
+`createPptxAgent(session, options)` and `createPptxTools(session, options)` follow the same tool design as the DOCX agent. All 44 built-in operations share the flat `pptx_edit` schema. Supply `operations` to advertise and run just the named operations. The same selection limits streaming previews. An empty list disables writes. Supplying a list also omits host extensions.
+
+```ts
+const agent = createPptxAgent(session, {
+  operations: ['replaceText', 'formatText', 'insertParagraphs'],
+  edits: 'propose',
+  streaming: false,
+});
+await agent.callTool('pptx_read', { slide: 1 });
+const result = await agent.callTool('pptx_edit', {
+  ops: [
+    { op: 'formatText', block: paragraphId, find: 'Revenue', style: { bold: true } },
+    { op: 'insertParagraphs', after: paragraphId, paragraphs: [{ text: 'Quarterly results' }] },
+  ],
+});
+```
+
+Send `result.content` to the model. It reports successful changes, current block text and refusals. Use `result.structuredContent` for the application, including `touched`, `results`, `refused`, `applied`, `proposed` and `revision`. Each result gives the original operation index and its `created`, `changed` and `removed` block IDs. Optional null arguments are treated as omitted.
+
+For isolated editing, `await runPptxEdit(bytes, { ops }, options)` returns `{ model, bytes, result }` without changing the source. PowerPoint operations are asynchronous because the SDK updates and reopens the presentation package.
+
+### Built-in edits
+
+| Target | Operations | Inputs and behavior |
+| --- | --- | --- |
+| Paragraph or cell | `setText`, `replaceText`, `insertAtOffset` | Use the paragraph ID as `block`. Replace an exact `find` quote with `replace`. Supply a one-based `occurrence` for repeated text. Offset insertion checks `expectedText` against the whole paragraph and uses a zero-based UTF-16 offset. |
+| Paragraph order | `insertParagraphs`, `splitParagraph`, `joinParagraphs`, `deleteBlock` | Supply `before` or `after` with a paragraph ID and an array of `{ text, align? }` entries. Split before an exact quote. Join adjacent paragraphs with `block`, `next` and optional separator `text`. Keep one paragraph per text body. |
+| Comments | `addComment` | Target a slide, object or paragraph with `block` and `text`. A quote checks the text at that target. The SDK writes a classic slide comment at the object's position. The host sets `commentAuthor`, which defaults to Assistant. |
+| Formatting | `formatText`, `setParagraphStyle` | Text style supports bold, italic, underline, strike, fontFamily, fontSizePt, RGB color and highlight. Give `highlight` a six-digit RGB value or `"none"` to clear mixed colors. Optional `find` and `occurrence` limit formatting to a quote. Paragraph style accepts `align` directly or a `style` with align, bullet and level. |
+| Shapes | `addTextBox`, `addShape`, `setShapeStyle`, `deleteBlock` | Add an object with slide, bounds, optional text style and text. Shapes use a preset from the tool schema. Fill and stroke accept six-digit RGB or `none`. Delete supports top-level shapes, connectors, pictures, tables and charts. Remove incoming links and references first. |
+| Layout | `setBounds`, `alignObjects`, `distributeObjects` | Set one object's bounds or pass a list of object IDs as `blocks`. Align relative to the selection or slide. Distribute at least three objects horizontally or vertically with equal gaps and fixed endpoints. Group children use group coordinates. |
+| Slides | `addSlide`, `duplicateSlide`, `moveSlide`, `deleteSlide` | Append using an optional `layoutFrom`, duplicate after the source, move to a numbered position or delete. Duplicates have independent notes and retain links to shared assets. Keep at least one slide. Slides referenced by other parts may require removing those links first. |
+| Speaker notes | `setSpeakerNotes` | Replace the slide's notes with plain text, create missing notes, or clear with an empty string. Multiple text areas and protected notes are refused. |
+| Images | `addImage`, `replaceImage`, `cropImage` | Add with `slide` and `bounds` or target an image `block`. Supply base64 PNG, JPEG or GIF as `data`, or reuse another embedded picture by `sourceBlock`. Optional `altText` and `crop` specify the description and fractions trimmed from each edge. |
+| Tables | `insertTable`, `editTable` | Create a rectangle of string `rows` with `slide` and `bounds`. Edit a table `block` with a one-based `index` and `action` of insertRow, deleteRow, insertColumn or deleteColumn. Inserts take optional string `values` and go before that index. Use the current count plus one to append. Split merged cells before resizing. |
+| Cells | `mergeTableCells`, `splitTableCell`, `setCellStyle` | Address the top-left cell with `block`, `row`, `column`. Merge through inclusive `endRow` and `endColumn`. Merged text becomes separate paragraphs in the first cell and stays there on split. Set `fill`, border `stroke`, `vertical` or text `style`. |
+| Charts | `addChart`, `setChartData` | Supply string `categories` and `series` of `{name, values}` with one number per category. Add with `slide`, `bounds`, `chartType` and optional `title`. Replace a chart's dataset by `block`. Supports single-plot column, bar, line, area, pie and doughnut charts. Pie takes one series. |
+| Shared design | `setTheme`, `setMaster`, `setLayout`, `setSlideLayout` | Use `slide` to select a theme, master or layout. Change theme `colors` by slot, `majorFont` or `minorFont`. Masters and layouts accept `name` and RGB `background` or `inherit`. To reassign one slide, use an existing `layoutId`. |
+| Placeholders | `addPlaceholder`, `setPlaceholder` | Choose `slide` and `scope` of `layout` or `master`. Add a `placeholderType` with `bounds`, or edit a `placeholder` ID from a slide read. Set position, `text`, `fill` or text `style`. |
+| Transitions | `setTransition` | Set `slide` and `effect` to fade, push, wipe, split, cut, dissolve, cover, uncover or none. Optional `durationMs`, `advanceAfterMs`, `advanceOnClick` and `direction` control timing and movement. |
+| Animations | `setAnimations` | Replace a slide's sequence with ordered `animations` or clear with `[]`. Each entry takes an object `block` and `effect` of appear, disappear, fadeIn, fadeOut, wipeIn or wipeOut. Optional `trigger` is onClick, withPrevious or afterPrevious. Times use `delayMs` and `durationMs`. |
+| Groups | `groupObjects`, `ungroupObjects` | Group top-level `blocks` on a slide or ungroup a `block` and restore its children's coordinates. Rotated, flipped, referenced or styled groups may be refused. |
+| Connectors | `addConnector`, `setConnector` | Supply two unrotated top-level shape `blocks` and optional `connector` of straight, elbow or curved. Set `stroke`, `arrow`, `startSite` and `endSite`. Sites 0–3 correspond to top, left, bottom and right. To reconnect, also pass the connector's `block`. |
+| Links | `setHyperlink` | Choose an object or a paragraph `block`, optionally with `find` and `occurrence` for a quote. Supply one of `url` (HTTP, HTTPS or mailto), `targetSlide` or `remove: true`. |
+
+Batches apply in order, so later edits use the positions left by earlier edits. Read again to get new IDs. The earlier spellings `setTextStyle`, `deleteParagraph`, `deleteObject`, `addTable` and the four row and column commands remain accepted for compatibility. PPT and OpenDocument sessions expose read and find.
+
+Read a single slide to get its `design` with layouts, shared placeholders and theme values. **Shared design changes affect every slide that uses that part.** Chart blocks expose up to 25 series and 100 values each, with `truncated` indicating a partial result. Supply the complete dataset to `setChartData`. It writes chart caches and a corresponding embedded worksheet. Shared charts and workbooks are copied before changes. Existing workbooks with additional content retain the source sheets and receive a new data sheet. External, pivot and combination charts are unsupported.
+
+Native operations use the same revision, review and undo APIs. Non-text changes appear after the complete operation arrives. The viewer preserves timing information for PowerPoint playback and displays a static slide. Removing a picture or chart from a slide is not a secure purge of the underlying assets.
+
+```ts
+const result = await session.apply([
+  { op: 'formatText', block: paragraphId, find: 'Revenue', style: { bold: true } },
+  { op: 'alignObjects', blocks: shapeIds, align: 'top', relativeTo: 'selection' },
+  { op: 'setSpeakerNotes', slide: 1, text: 'Discuss the forecast.' },
+], { expectedRevision: revision, onRefusal: 'skip', group: turnId });
+```
+
+The agent tool skips individual refusals by default. Set `onRefusal: 'abort'` for all-or-nothing writes. Direct `session.apply` calls default to abort. `PptxEditError.error` and tool `structuredContent.refused` identify the zero-based operation index, name, code and reason. With `onRefusal: 'skip'`, accepted operations commit together and the response includes `results` and `refused`. A stale revision, cancellation or a read-only session still blocks the transaction. Hosts can enforce a refusal mode when creating the agent.
+
+Choose `edits: 'apply'` for direct edits, `'propose'` for a draft the user can review, or `'off'` for a read-only tool list. The exported PowerPoint presentation contains ordinary slide edits.
+
+### Review individual edits
+
+In proposal mode, subsequent reads see the draft and the viewer keeps showing the saved deck. New `createPptxAgent` turns on the same session continue the open review when the comment author, operations and refusal policy match. Tool call IDs and abort signals stay local to each turn. Use `getProposal()` to inspect the pending review and `onProposal` to detect new edits. A follow-up read refreshes the draft with independent changes to the live deck. Conflicts leave the original review open. Accept or discard it before starting over.
+
+Use `createPptxTools` for an isolated review. Turns with custom edit tools also use isolated reviews. Use `PptxProposalReview` from `@extend-ai/react-pptx` with the `proposal` prop for a React review card. Supply `renderReview` for custom controls. Other hosts can subscribe to `proposal.subscribe` and read `proposal.getSnapshot()` for the status, before/after values, selection and accepted indices.
+
+```ts
+const proposal = kit.getProposal();
+if (proposal) {
+  proposal.setSelected(0, false);
+  if (proposal.getSnapshot().selected.length) await proposal.accept();
+  else proposal.discard();
+}
+```
+
+All edits start selected. `accept()` applies the selection and rejects unchecked edits. An explicit `await proposal.accept({ only: [0, 2] })` overrides the checkboxes. Indices are zero-based and each edit runs once. Empty or invalid selections reject the promise without committing any changes. Operations that made no change have no review entry. The selected edits commit in their original order as one undo step. Acceptance automatically merges independent changes made since review began. Use `proposal.status`, `proposal.ops`, `proposal.preview` and `proposal.touched` to inspect the draft. Call `await proposal.add(ops)` to extend it or `await proposal.refresh()` to rebase before accepting. Changes to the same paragraph, conflicting object IDs, ambiguous structural edits and excluded dependencies can prevent acceptance. In that case the live deck stays intact and the proposal remains open.
+
+### Stream direct edits
+
+Enable `streaming: true` and forward tool events from the harness to `kit.stream.handle`. Keep the same ID for input deltas and execution. If supplying a revision, send it first. Put `text` or `replace` after the target fields, including bounds for a new text box. A provider that sends only complete inputs can still execute the tools.
+
+Use a fresh ID for each new call. Retrying a completed ID returns the cached result. After `tool-abandoned`, the same ID cannot start an edit. Calling `settle()` closes the turn to further calls.
+
+```ts
+const liveKit = createPptxAgent(session, { streaming: true, signal });
+const stream = liveKit.stream;
+stream?.subscribe(() => {
+  const parsed = session.getParsed();
+  render({ ...parsed, document: stream.getPreview() ?? parsed.document });
+});
+try {
+  for await (const event of events) {
+    stream?.handle(event);
+    if (event.type === 'tool-input') {
+      const result = await liveKit.callTool(toolNameFor(event.id), event.input, event.id);
+      await sendResult(event.id, result);
+    }
+  }
+} finally {
+  stream?.settle();
+}
+```
+
+Continue subscribing to the session for committed edits. `getWriting()` identifies active calls and targets. `onStreamText` reports additions and their UTF-16 offsets. For new boxes the target is the containing slide until PowerPoint object IDs are assigned. The preview covers paragraph and table-cell text, quoted replacements, inserted paragraphs, new shapes, text boxes and notes. Incoming words appear progressively, including when a provider returns one complete input. Set `animateWords: false` for immediate display or call `stream.flush()` to catch up. Geometry and slide order update on completion. Abandoning a call, aborting the turn or replacing the current revision clears unfinished previews. Only successful execution updates the saved bytes and undo history.
+
+### Selection and history
+
+Consecutive direct calls with the same turn ID undo together. `session.canRevert(turnId)` checks if the turn is in retained history. `await session.revert(turnId)` removes its edits while preserving later changes elsewhere. Conflicts fail without replacing the live presentation. Reverting is itself undoable. The history retains up to 20 undo steps with a 64 MiB budget and always keeps the latest step.
+
+`session.subscribe(event => ...)` supplies revision, origin, group, label, previous and current models, and the affected block IDs in `event.touched`. Use `diffPptxBlocks(previous, model)` to separate created, removed and changed blocks. A view can provide the current slide, visible block IDs and selected quote targets. `kit.getViewContext()` reads that context, `kit.getContext()` formats it for the model, and `kit.reveal(target)` and `kit.select(target)` delegate to the viewer. The DOM helpers `getPptxViewContext` and `revealPptxTarget` work on mounted slides.
+
+Use `session.undo()`, `session.redo()`, and `await session.exportBytes()` to save. To attach an editor, construct a session with `createPptxSession(bytes, parsed, { view, isReadOnly })`, subscribe to changes, and render `session.getParsed()`. The optional view supplies current slide or selection context to the harness. Close the session when the presentation is replaced.
+
+### Add an editor
+
+Pass trusted application code through `editTools` to add a named operation backed by a different PowerPoint writer. The SDK adds a required revision to the tool schema. The handler receives the declared arguments, a private copy of the deck and the turn's abort signal. Return complete PPTX bytes, a target block ID, a label and accurate before/after descriptions for review.
+
+```ts
+const agent = createPptxAgent(session, {
+  edits: 'propose',
+  editTools: [{
+    name: 'update_chart',
+    description: 'Refresh an existing chart from a saved dataset.',
+    inputSchema: {
+      type: 'object',
+      properties: { block: { type: 'string' }, dataset: { type: 'string' } },
+      required: ['block', 'dataset'],
+    },
+    async edit(input, bytes, signal) {
+      const block = String(input.block);
+      const updated = await chartWriter.refresh(bytes, block, String(input.dataset), signal);
+      return { bytes: updated.bytes, block, label: 'Refresh chart',
+        before: updated.previousSummary, after: updated.summary };
+    },
+  }],
+});
+```
+
+The application provides `chartWriter` and controls access to data. Validate domain-specific arguments in the handler and keep it free of external side effects. The SDK reparses the output and participates in revision checks, proposal review and undo. Accepting a proposal reuses the staged result. Read-only agents omit edit tools. The model only receives the tool definition and result metadata. The built-in chart operations accept data directly. An extension can integrate an application-specific data source.
+
+The playground's **Open agent** button opens Clippy. Choose a harness and provider in **Settings**. Provider keys stay in page memory. Requests, including tool results, go to the configured provider or custom API address.
+
 ## Vanilla JavaScript
 
 Use `@extend-ai/react-pptx/vanilla` to mount the viewer in an existing element without React or JSX. The entry runs the same viewer component on a bundled Preact renderer and creates a `div` in the regular DOM, so application styles and focus behavior continue to apply. It needs a browser bundler such as Vite.

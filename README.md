@@ -25,7 +25,7 @@ export function Deck({ file }: { file: File }) {
 
 `source` also accepts URLs, buffers and parsed presentations. `parsePresentation`, `PptxViewerController` and `createPptxThumbnailRenderer` support custom integrations. WASM loads lazily; set a custom source before parsing with `setWasmSource`. Vanilla apps use `createPptxViewer` from `@extend-ai/react-pptx/vanilla` and call `destroy()` on teardown.
 
-[Full API](packages/react-viewer/README.md) · [Vanilla API](packages/react-viewer/README.md#vanilla-javascript)
+[Full API](packages/react-viewer/README.md) · [Agent SDK](packages/react-viewer/README.md#agent-sdk) · [Vanilla API](packages/react-viewer/README.md#vanilla-javascript)
 
 ## Development
 
@@ -44,6 +44,8 @@ pnpm test:visual --project=chromium
 `pnpm dev` rebuilds WASM, the model and the viewer before starting the playground at [localhost:4173](http://localhost:4173). Restart it after changing the Rust dependency. The React-free demo of the `/vanilla` entry is at `/vanilla.html`.
 
 The [playground](https://react-pptx-alpha.vercel.app/) opens PPTX files in edit mode. Click slide text or table cells to edit directly, drag an object’s border to move it, or use its eight handles to resize it. Double-click selects a word; Escape finishes text editing and keeps the object selected. Arrow keys move selected objects, and Tab cycles through them. Changes save when you leave a text box without reloading the slide. Undo/redo and Download preserve edits in the original PPTX package. The **Read only** switch disables editing; legacy PPT files and inherited layout/master objects remain read only. This editor is implemented in the playground; the published viewer API remains a viewer. The default presentation is a licensed excerpt with [source and adaptation credits](apps/playground/public/samples/ATTRIBUTION.txt).
+
+Choose **Open agent** beside **Read only** on the ribbon to open the assistant. Use the theme picker in the upper right to switch between Default, Windows 98, Liquid Glass, Material You, Aqua and Terminal. Add `?agent=1` to open the panel on load or `?skin=glass&agent=1` to start in Liquid Glass. [Playground skins](apps/playground/src/skins/README.md) describes the UI and rendering controls.
 
 | Work | Start here |
 | --- | --- |

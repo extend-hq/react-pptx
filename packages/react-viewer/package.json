@@ -20,7 +20,11 @@
     },
     "./pptx_wasm_bg.wasm": "./dist/pptx_wasm_bg.wasm",
     "./styles.css": "./dist/index.css",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./agent": {
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.js"
+    }
   },
   "files": [
     "dist",
@@ -47,6 +51,7 @@
     }
   },
   "devDependencies": {
+    "@extend-ai/agent-core": "https://github.com/extend-hq/duke-office/releases/download/agent-core-v0.1.0/extend-ai-agent-core-0.1.0.tgz",
     "@extend-ai/office-fonts": "https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz",
     "@tanstack/react-virtual": "^3.13.12",
     "@tanstack/virtual-core": "^3.13.12",
@@ -57,7 +62,9 @@
     "react-dom": "^19.1.0",
     "tsup": "^8.5.0",
     "typescript": "^5.8.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "fflate": "0.8.3",
+    "@xmldom/xmldom": "^0.9.8"
   },
   "publishConfig": {
     "access": "public"

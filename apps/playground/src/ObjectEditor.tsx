@@ -2,7 +2,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import type { ParsedPresentation } from '@extend-ai/react-pptx';
 import type { Rect, SlideNode } from '@extend-ai/react-pptx-model';
-import type { ObjectEdit } from '@/lib/pptx-editing';
+import { pptxObjectId, type ObjectEdit } from '@extend-ai/react-pptx/agent';
 import { startInlineTextEdit, type InlineTextSession } from '@/lib/inline-text-editing';
 
 const EMU = 914400;
@@ -14,6 +14,7 @@ type Props = {
   busy: boolean;
   revision: number;
   slideIndex?: number;
+  onSelectionChange: (block: string | undefined) => void;
   onEdit: (edit: ObjectEdit) => Promise<void>;
 };
 
@@ -25,10 +26,18 @@ export function ObjectEditor({
   revision,
   slideIndex,
   onEdit,
+  onSelectionChange,
 }: Props) {
   const [selection, setSelection] = React.useState<Selection | null>(null);
   const [target, setTarget] = React.useState<HTMLElement | null>(null);
   const [preview, setPreview] = React.useState<Rect | null>(null);
+  React.useEffect(() => {
+    const slide = selection && parsed?.document.slides[selection.slide];
+    const node = slide && selection && slide.nodes[selection.index];
+    onSelectionChange(
+      slide && node && selection ? pptxObjectId(slide, node, String(selection.index)) : undefined,
+    );
+  }, [selection, parsed, onSelectionChange]);
   const inline = React.useRef<InlineTextSession | null>(null);
   const [textMode, setTextMode] = React.useState(false);
   const cancelDrag = React.useRef<(() => void) | null>(null);
@@ -46,7 +55,7 @@ export function ObjectEditor({
         !candidate.sourceId ||
         candidate.sourcePart !== parsed?.document.slides[slideIndex]?.sourcePart ||
         candidate.editing?.locks?.noSelection ||
-        (!candidate.editing && candidate.type !== 'group') ||
+        candidate.type === 'unknown' ||
         candidate.editing?.kind === 'contentPart'
       )
         return;

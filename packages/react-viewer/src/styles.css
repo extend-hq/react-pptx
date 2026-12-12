@@ -253,3 +253,7 @@
     transition: none;
   }
 }
+
+::highlight(rpv-quote) {
+  background-color: rgb(255 210 43 / 45%);
+}

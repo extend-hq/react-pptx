@@ -186,7 +186,7 @@ export function BlockInspector({
         aria-label="Parsed blocks"
         className="flex w-[340px] shrink-0 flex-col overflow-hidden rounded-lg border bg-background text-[13px] shadow-xs/5"
       >
-        <header className="flex h-10 shrink-0 items-center gap-2 border-b ps-3 pe-1.5">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b ps-3 pe-1.5">
           <ScanText className="size-4 text-brand" />
           <strong className="font-semibold">Blocks</strong>
           <span aria-live="polite" className="text-xs text-muted-foreground">
@@ -219,7 +219,7 @@ export function BlockInspector({
           >
             <X />
           </Button>
-        </header>
+        </div>
         <div className="flex shrink-0 flex-col gap-2 border-b p-3">
           <div className="flex items-center gap-2">
             <SegmentedControl aria-label="Block view" className="flex-1" size="sm">
