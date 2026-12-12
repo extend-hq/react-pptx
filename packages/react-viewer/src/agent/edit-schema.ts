@@ -66,6 +66,10 @@ const editSchema = object(
             underline: { type: 'boolean' },
             strike: { type: 'boolean' },
             color: string,
+            highlight: {
+              ...string,
+              description: 'Six-digit RGB color, or "none" to remove highlighting.',
+            },
             fontFamily: string,
             fontSizePt: { type: 'number' },
             align: { type: 'string', enum: ['left', 'center', 'right', 'justify', 'distributed'] },
@@ -147,7 +151,8 @@ const help: Partial<Record<PptxOpName, string>> = {
   replaceText:
     'Supply block, find and replace together. Copy find exactly from the paragraph. Count repeated matches from one.',
   setText: 'Rewrite a whole paragraph or cell paragraph.',
-  formatText: 'Format a quote or a whole paragraph. Set only the properties to change.',
+  formatText:
+    'Format a quote or a whole paragraph. Set only the properties to change. Set highlight to "none" to remove mixed highlight colors.',
   setParagraphStyle: 'Use align or supply style with align, bullet and level.',
   insertParagraphs:
     'Specify one anchor paragraph and supply paragraphs as objects with text and optional align.',

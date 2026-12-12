@@ -394,7 +394,7 @@ function ChangesCard({
   const inert = message.reverted;
   const shown = expanded ? changes : changes.slice(0, SHOWN_CHANGES);
   return (
-    <div className="overflow-hidden rounded-lg border bg-background shadow-xs/5">
+    <div data-slot="changes-card" className="overflow-hidden rounded-lg border bg-background shadow-xs/5">
       <div className="flex h-8 items-center gap-2 border-b bg-muted/40 ps-2.5 pe-1">
         <span className="font-medium text-xs">
           {message.reverted
@@ -1007,7 +1007,7 @@ export const AgentPanel = React.memo(function AgentPanel({
           </>
         ) : (
           <>
-            <AgentSymbol>
+            <AgentSymbol active={state.running}>
               <img alt="" className="size-5 shrink-0 object-contain" src={clippyImage} />
             </AgentSymbol>
             <h2 className="font-semibold text-[13px]">Assistant</h2>

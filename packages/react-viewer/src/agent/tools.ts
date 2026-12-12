@@ -136,7 +136,16 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
   add(
     'pptx_read',
     'Read slides, paragraphs, tables, charts, object links, bounds in EMUs and speaker notes. A slide-specific read includes design and placeholder IDs. Use outline for slide names, slide to inspect one slide, and from to continue the same read.',
-    object({ slide: integer, from: string, outline: { type: 'boolean' } }),
+    object({
+      slide: integer,
+      from: string,
+      outline: { type: 'boolean' },
+      formatting: {
+        type: 'boolean',
+        description:
+          'Include paragraph and run styles, including text highlights. Defaults to true.',
+      },
+    }),
     true,
     (input) => {
       const source = current();
@@ -252,6 +261,12 @@ export function createPptxTools(session: PptxToolSession, options: PptxToolsOpti
       writing
         ? 'Read the relevant slides before using pptx_edit. Copy block ids and quotes exactly. Send the edits you have ready together, with text or replace last. Read again after a stale edit. Report only successful edits. Retry only refused edits using current text.'
         : 'This presentation is read only. Describe the changes you recommend.',
+      writing &&
+      contract.enabled.some((op) =>
+        ['formatText', 'setTextStyle', 'setParagraphStyle'].includes(op),
+      )
+        ? 'For formatting requests, use pptx_read with formatting enabled to find the affected runs and verify the changes.'
+        : '',
       writing && contract.enabled.includes('replaceText')
         ? 'For replaceText, always supply the paragraph block id, find (exact current words), and replace (new words). Keep the quote short to preserve surrounding formatting.'
         : '',

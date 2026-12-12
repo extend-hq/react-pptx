@@ -4,7 +4,9 @@ import type { PptxAgentSession } from '@extend-ai/react-pptx/agent';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import clippyImage from './clippy.webp';
-import { agentChatFor, useAgentChatState } from './use-agent-chat';
+import { agentChatFor } from './use-agent-chat';
+
+const emptySubscription = () => () => {};
 
 /**
  * The ribbon's button for the assistant panel. With the panel closed it also
@@ -19,6 +21,11 @@ export const AgentToggle = React.memo(function AgentToggle({
   open: boolean;
   onOpenChange(open: boolean): void;
 }): React.ReactElement {
+  const chat = store && agentChatFor(store);
+  const running = React.useSyncExternalStore(
+    chat?.subscribe ?? emptySubscription,
+    () => chat?.getState().running ?? false,
+  );
   return (
     <Button
       glass="agent"
@@ -33,22 +40,17 @@ export const AgentToggle = React.memo(function AgentToggle({
       size="sm"
       variant="ghost"
     >
-      <AgentSymbol>
+      <AgentSymbol active={running}>
         <img alt="" className="-mx-0.5 size-5 shrink-0 object-contain" src={clippyImage} />
       </AgentSymbol>
       {open ? 'Close agent' : 'Open agent'}
-      {store && !open && <AgentActivity store={store} />}
+      {running && !open && (
+        <span
+          aria-label="The assistant is working"
+          className="size-1.5 animate-pulse rounded-full bg-brand"
+          role="status"
+        />
+      )}
     </Button>
   );
 });
-
-function AgentActivity({ store }: { store: PptxAgentSession }) {
-  const { running } = useAgentChatState(agentChatFor(store));
-  return running ? (
-    <span
-      aria-label="The assistant is working"
-      className="size-1.5 animate-pulse rounded-full bg-brand"
-      role="status"
-    />
-  ) : null;
-}

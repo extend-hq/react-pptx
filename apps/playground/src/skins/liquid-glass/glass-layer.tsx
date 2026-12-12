@@ -1210,8 +1210,9 @@ export function GlassLayer({
     target.addEventListener('pointercancel', onUp)
     target.addEventListener('pointerenter', onEnter)
     target.addEventListener('pointerleave', onLeave)
-    const io = new IntersectionObserver(([entry]) => {
-      if (entry) view.visible = entry.isIntersecting
+    const io = new IntersectionObserver((entries) => {
+      const latest = entries[entries.length - 1]
+      if (latest) view.visible = latest.isIntersecting
       dirty()
     })
     io.observe(host)

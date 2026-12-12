@@ -43,7 +43,6 @@ import {
 import { useTheme } from 'next-themes';
 import { useSkin } from '@/skins/skin';
 import { ThemeMenu } from '@/skins/theme-menu';
-import desktop from '@/skins/golden-gate.webp';
 import { Glass } from '@/skins/glass';
 import { BlockInspector } from '@/BlockInspector';
 import { ObjectEditor } from '@/ObjectEditor';
@@ -1063,7 +1062,6 @@ function StatusBar() {
 type OpenedFile = { name: string; source: string | File };
 
 export function App() {
-  const skin = useSkin();
   const viewer = usePptxViewer();
   const inputRef = React.useRef<HTMLInputElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
@@ -1092,7 +1090,6 @@ export function App() {
   const [zoom, setZoom] = React.useState<ViewerZoomLevel>('fit-page');
   const [resolvedZoom, setResolvedZoom] = React.useState(100);
   const [slide, setSlide] = React.useState(0);
-  const [slideCount, setSlideCount] = React.useState(0);
   const [search, setSearchValue] = React.useState('');
   const [results, setResults] = React.useState<readonly PresentationSearchResult[]>([]);
   const [activeResult, setActiveResult] = React.useState<number | null>(null);
@@ -1167,13 +1164,13 @@ export function App() {
   });
   const streamed = useAgentPreview(editing.session);
   const preview = readOnly || presenting ? undefined : streamed;
+  const viewerSource = preview ?? editing.session?.getParsed();
   // Only PowerPoint packages can be edited and saved; every other format is view only.
   const viewOnly = !!parsed && parsed.document.format !== 'pptx';
 
   const open = React.useCallback((next: OpenedFile, cacheBust = false) => {
     setSelectedBlock(undefined);
     setParsed(null);
-    setSlideCount(0);
     setSlide(0);
     setSearchValue('');
     setActiveResult(null);
@@ -1282,7 +1279,7 @@ export function App() {
     parsed,
     fileName: opened.name,
     slide,
-    slideCount,
+    slideCount: parsed?.document.slides.length ?? 0,
     mode,
     setMode,
     zoom,
@@ -1374,7 +1371,6 @@ export function App() {
           type="file"
         />
 
-        {skin === 'glass' && <img data-desktop="" src={desktop} alt="" draggable={false} />}
         <TitleBar />
         <Ribbon>
           <AgentToggle
@@ -1414,10 +1410,10 @@ export function App() {
             data-mode={mode}
           >
             <div ref={blockRootRef} className="h-full min-h-0">
-              {editing.session && (
+              {viewerSource && (
                 <ReactPptxViewer
                   ref={viewer.ref}
-                  source={preview ?? editing.session.getParsed()}
+                  source={viewerSource}
                   mode={mode}
                   zoom={zoom}
                   slideIndex={slide}
@@ -1427,10 +1423,8 @@ export function App() {
                   virtualization={VIRTUALIZATION}
                   searchQuery={search}
                   activeSearchResult={activeResult}
-                  onLoad={(next) => {
-                    if (next === preview) return;
-                    setParsed(next);
-                    setSlideCount(next.document.slides.length);
+                  onReady={() => {
+                    if (!preview) setParsed(viewerSource);
                   }}
                   onSlideChange={setSlide}
                   onSearchResults={setResults}

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate/browser';
 import {
   createPptxAgent,
   openPptxSession,
@@ -54,6 +55,49 @@ describe('edit tool contract', () => {
     const readOnly = createPptxAgent(session, { operations: [], streaming: true });
     expect(readOnly.listTools().tools.map((t) => t.name)).toEqual(['pptx_read', 'pptx_find']);
     expect(readOnly.stream).toBeUndefined();
+  });
+  it('reads, proposes and removes mixed run highlights without changing text or adjacent formatting', async () => {
+    const { session, block } = await start();
+    const agent = createPptxAgent(session);
+    const xml = async () =>
+      strFromU8(unzipSync(await session.exportBytes())['ppt/slides/slide1.xml']!);
+    const runs = async () => {
+      const copy = await openPptxSession(await session.exportBytes());
+      return readPptx(copy.getModel()).blocks.find((b) => b.id === block)!.style!.runs;
+    };
+    const marked = await agent.callTool('pptx_edit', {
+      ops: [
+        { op: 'formatText', block, find: 'First', style: { highlight: '#ffee00', bold: true } },
+        { op: 'formatText', block, find: 'Second', style: { highlight: '22FF88', italic: true } },
+      ],
+    });
+    expect(marked.isError).toBeFalsy();
+    expect(await xml()).toContain('<a:highlight><a:srgbClr val="FFEE00"/></a:highlight>');
+    const styles = await runs();
+    expect(styles).toMatchObject([
+      { start: 0, length: 5, bold: true, highlight: expect.stringMatching(/ffee00/i) },
+      { start: 5, length: 1 },
+      { start: 6, length: 6, italic: true, highlight: expect.stringMatching(/22ff88/i) },
+    ]);
+    const read = await agent.callTool('pptx_read', { slide: 1, formatting: true });
+    expect(read.structuredContent).toMatchObject({
+      blocks: expect.arrayContaining([
+        expect.objectContaining({ id: block, style: expect.objectContaining({ runs: styles }) }),
+      ]),
+    });
+    const compact = await agent.callTool('pptx_read', { slide: 1, formatting: false });
+    expect(JSON.stringify(compact.structuredContent)).not.toContain('"runs"');
+    const reviewing = createPptxAgent(session, { edits: 'propose' });
+    const clear = { op: 'formatText', block, style: { highlight: 'none' } };
+    expect((await reviewing.callTool('pptx_edit', { ops: [clear] })).isError).toBeFalsy();
+    expect(await runs()).toEqual(styles);
+    expect((await reviewing.getProposal()!.accept()).ok).toBe(true);
+    expect(await xml()).not.toContain('<a:highlight>');
+    expect(await runs()).toEqual(styles.map(({ highlight, ...rest }) => rest));
+    expect(await session.undo()).toBe(true);
+    expect(await runs()).toEqual(styles);
+    expect(await session.redo()).toBe(true);
+    expect(await xml()).not.toContain('<a:highlight>');
   });
   it('supports ops alone, null optionals, mixed refusals and compact model reports', async () => {
     const { session, block } = await start();

@@ -22,6 +22,7 @@ export interface PptxTextStyle {
   underline?: boolean;
   strike?: boolean;
   color?: string;
+  highlight?: string;
   fontFamily?: string;
   fontSizePt?: number;
 }
@@ -277,6 +278,7 @@ export function validateStyle(style: PptxTextStyle | PptxParagraphStyle, paragra
         (key === 'level' && Number.isInteger(value) && value >= 0 && value <= 8)
       : (['bold', 'italic', 'underline', 'strike'].includes(key) && typeof value === 'boolean') ||
         (key === 'color' && color(value)) ||
+        (key === 'highlight' && (value === 'none' || color(value))) ||
         (key === 'fontSizePt' && Number.isFinite(value) && value >= 1 && value <= 4000) ||
         (key === 'fontFamily' && typeof value === 'string' && textValue(value).trim().length > 0);
     if (!valid) throw new Error('Invalid style property ' + key + '.');

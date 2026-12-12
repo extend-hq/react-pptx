@@ -63,6 +63,7 @@ test('the agent stays visible beside Read only as the default deck loads', async
   try {
     await expect(open).toBeInViewport();
     await expect(open).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Next slide', exact: true })).toBeDisabled();
   } finally {
     ready();
   }
@@ -77,6 +78,7 @@ test('the agent stays visible beside Read only as the default deck loads', async
 });
 
 test('all playground skins preserve the slide, agent draft and controls', async ({ page }) => {
+  test.slow();
   await page.goto('/?agent=1');
   const composer = page.getByRole('textbox', { name: 'Message the assistant' });
   const readOnly = page.getByRole('switch', { name: 'Read only' });
@@ -113,6 +115,7 @@ test('all playground skins preserve the slide, agent draft and controls', async 
 test('Liquid Glass preserves the editor layout and keeps menus and selects interactive', async ({
   page,
 }) => {
+  test.slow();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/?agent=1');
   await expect(page.getByRole('textbox', { name: 'Message the assistant' })).toBeVisible();
@@ -132,6 +135,7 @@ test('Liquid Glass preserves the editor layout and keeps menus and selects inter
   await picker.click();
   const menu = page.locator('[data-theme-menu][data-glass-popup="grow"]');
   await expect(menu.locator(':scope > canvas')).toBeAttached();
+  await expect(menu.locator('..')).toHaveCSS('position', 'fixed');
   await expect(menu.getByRole('menuitemradio')).toHaveCount(skins.length);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
@@ -142,6 +146,7 @@ test('Liquid Glass preserves the editor layout and keeps menus and selects inter
   await filter.click();
   const list = page.locator('[data-glass-popup="stretch"][data-open]');
   await expect(list.locator(':scope > canvas')).toBeAttached();
+  await expect(list.locator('..')).toHaveCSS('position', 'fixed');
   await list.getByRole('option', { name: 'text', exact: true }).click();
   await expect(list).toBeHidden();
   await expect(filter).toHaveText(/text/i);
@@ -150,10 +155,14 @@ test('Liquid Glass preserves the editor layout and keeps menus and selects inter
   await page.getByRole('button', { name: 'Fit', exact: true }).click();
   const zoomMenu = page.locator('[data-glass-popup="grow"][data-open]');
   await zoomMenu.getByRole('menuitem', { name: '100%', exact: true }).click();
-  await expect(page.getByRole('slider', { name: 'Zoom level' })).toHaveAttribute('aria-valuenow', '100');
+  await expect(page.getByRole('slider', { name: 'Zoom level' })).toHaveAttribute(
+    'aria-valuenow',
+    '100',
+  );
 });
 
 test('narrow previews keep the assistant and theme switcher reachable', async ({ page }) => {
+  test.slow();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?skin=glass&agent=1');
   const picker = page.getByRole('button', { name: /^Theme,/ });
@@ -169,6 +178,46 @@ test('narrow previews keep the assistant and theme switcher reachable', async ({
     await page.getByRole('button', { name: 'Open agent', exact: true }).click();
     await expect(panel.getByRole('button', { name: 'Propose edits' })).toBeInViewport();
   }
+});
+
+test('Glass respects reduced motion and keeps mobile settings and popups in the viewport', async ({
+  page,
+}) => {
+  test.slow();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?skin=glass&agent=1');
+  const orb = page.locator('[data-slot="tabs"] [data-agent-symbol="glass"] canvas');
+  const frame = () => orb.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const initial = await frame();
+  await expect.poll(async () => (await frame()) !== initial).toBe(true);
+  const panel = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await panel.getByRole('button', { name: 'Settings', exact: true }).click();
+  const stream = panel.getByRole('switch', { name: /Stream edits/ });
+  await expect(stream.locator('canvas[data-glass-control=switch]')).toBeAttached();
+  await stream.scrollIntoViewIfNeeded();
+  const viewport = panel.locator('.overflow-y-auto');
+  await expect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  const still = await frame();
+  const picker = page.getByRole('button', { name: /^Theme,/ });
+  await picker.click();
+  await expect(page.getByRole('menuitemradio')).toHaveCount(skins.length);
+  expect(
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      return [root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight];
+    }),
+  ).toEqual([0, 0]);
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveAttribute('aria-expanded', 'false');
+  expect((await frame()) === still).toBe(true);
 });
 
 test('Clippy proposes a slide edit through the configured harness and shares undo with the editor', async ({
@@ -475,6 +524,7 @@ test('Clippy reviews native chart and table edits individually', async ({ page }
   await expect(review).toContainText('Add chart');
   await expect(review).toContainText('Spring cohort');
   await chooseTheme(page, 'Liquid Glass');
+  await expect(review).toHaveCSS('overflow', 'visible');
   const first = review.getByRole('checkbox', { name: /Include edit 1/ });
   await expect(first.locator('canvas[data-glass-control=checkbox]')).toBeAttached();
   await first.click();

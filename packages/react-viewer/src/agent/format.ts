@@ -46,6 +46,30 @@ export function formatProperties(props: Element, style: PptxTextStyle) {
   if (style.fontSizePt !== undefined)
     props.setAttribute('sz', String(Math.round(style.fontSizePt * 100)));
   if (style.color) setFill(props, style.color);
+  if (style.highlight !== undefined) {
+    const existing = child(props, 'highlight');
+    if (existing) props.removeChild(existing);
+    if (style.highlight !== 'none') {
+      const highlight = make(props, 'highlight');
+      const rgb = make(props, 'srgbClr');
+      rgb.setAttribute('val', style.highlight.replace(/^#/, '').toUpperCase());
+      highlight.appendChild(rgb);
+      place(props, highlight, [
+        'uLnTx',
+        'uLn',
+        'uFillTx',
+        'uFill',
+        'latin',
+        'ea',
+        'cs',
+        'sym',
+        'hlinkClick',
+        'hlinkMouseOver',
+        'rtl',
+        'extLst',
+      ]);
+    }
+  }
   if (style.fontFamily) {
     const font = child(props, 'latin') ?? make(props, 'latin');
     font.setAttribute('typeface', style.fontFamily);
@@ -62,6 +86,11 @@ export function formatText(
 ) {
   let offset = 0;
   if (!range && !editRun) {
+    if (style.highlight === 'none') {
+      const paragraph = child(p, 'pPr');
+      const defaults = paragraph && child(paragraph, 'defRPr');
+      if (defaults) formatProperties(defaults, { highlight: 'none' });
+    }
     const props = child(p, 'endParaRPr') ?? make(p, 'endParaRPr');
     if (!props.parentNode) p.appendChild(props);
     formatProperties(props, style);

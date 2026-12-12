@@ -28,6 +28,7 @@ export interface PptxBlock {
       fontFamily?: string;
       fontSizePt?: number;
       color?: string;
+      highlight?: string;
     }[];
   };
   layoutId?: string;
@@ -230,6 +231,7 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
                     ...(fontFamily ? { fontFamily } : {}),
                     ...(fontSizePt ? { fontSizePt } : {}),
                     ...(color ? { color: color.value } : {}),
+                    ...(run.highlight ? { highlight: run.highlight.value } : {}),
                   };
                 }),
               },
@@ -269,6 +271,7 @@ export function indexPptxBlocks(model: PresentationDocument): ReadonlyMap<string
 export interface PptxReadOptions {
   slide?: number;
   outline?: boolean;
+  formatting?: boolean;
   from?: string;
   limit?: number;
 }
@@ -292,11 +295,11 @@ export function readPptx(model: PresentationDocument, options: PptxReadOptions =
   while (row < entries.length && left > 0 && blocks.length < 100) {
     const block = entries[row]!.block;
     const text = block.text.slice(offset, offset + left);
-    const style = block.style;
+    const { style, ...content } = block;
     blocks.push({
-      ...block,
+      ...content,
       text,
-      ...(style
+      ...(style && options.formatting !== false
         ? {
             style: {
               ...style,
