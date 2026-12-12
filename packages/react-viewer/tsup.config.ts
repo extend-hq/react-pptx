@@ -33,7 +33,7 @@ function sharedRuntimePlugin(): NonNullable<Options['esbuildPlugins']>[number] {
 const shared = {
   format: ['esm'],
   dts: {
-    resolve: ['@extend-ai/react-pptx-model'],
+    resolve: ['@extend-ai/react-pptx-model', '@extend-ai/agent-core'],
   },
   sourcemap: true,
   // The build script empties dist once; the two builds run side by side.
@@ -66,7 +66,7 @@ export default defineConfig([
     ...shared,
     entry: { agent: 'src/agent/index.ts' },
     platform: 'browser',
-    noExternal: ['fflate/browser', '@xmldom/xmldom'],
+    noExternal: ['@extend-ai/agent-core', 'fflate/browser', '@xmldom/xmldom'],
     esbuildPlugins: [
       {
         name: 'agent-shared-parser',

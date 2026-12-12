@@ -140,7 +140,7 @@ if (proposal) {
 }
 ```
 
-All edits start selected. `accept()` applies the selection and rejects unchecked edits. Alternatively, pass `accept({ only: [0, 2] })` with zero-based indices into `getEdits()`. Operations that made no change have no review entry. The selected edits commit in their original order as one undo step. Acceptance automatically merges independent changes made since review began. Use `proposal.status`, `proposal.ops`, `proposal.preview` and `proposal.touched` to inspect the draft. Call `await proposal.add(ops)` to extend it or `await proposal.refresh()` to rebase before accepting. Changes to the same paragraph, conflicting object IDs, ambiguous structural edits and excluded dependencies can prevent acceptance. In that case the live deck stays intact and the proposal remains open.
+All edits start selected. `accept()` applies the selection and rejects unchecked edits. An explicit `await proposal.accept({ only: [0, 2] })` overrides the checkboxes. Indices are zero-based and each edit runs once. Empty or invalid selections reject the promise without committing any changes. Operations that made no change have no review entry. The selected edits commit in their original order as one undo step. Acceptance automatically merges independent changes made since review began. Use `proposal.status`, `proposal.ops`, `proposal.preview` and `proposal.touched` to inspect the draft. Call `await proposal.add(ops)` to extend it or `await proposal.refresh()` to rebase before accepting. Changes to the same paragraph, conflicting object IDs, ambiguous structural edits and excluded dependencies can prevent acceptance. In that case the live deck stays intact and the proposal remains open.
 
 ### Stream direct edits
 

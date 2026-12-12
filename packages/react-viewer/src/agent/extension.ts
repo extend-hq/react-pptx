@@ -1,3 +1,4 @@
+import { bindAgentTools, type AgentToolSet, type AgentToolStreamEvent } from '@extend-ai/agent-core';
 import type { PresentationDocument } from '@extend-ai/react-pptx-model';
 import type { PptxProposal } from './proposal';
 import {
@@ -6,24 +7,13 @@ import {
   type PptxToolsOptions,
   type PptxToolSession,
 } from './tools';
-import {
-  callAgentTool,
-  listAgentTools,
-  errorResult,
-  type AgentTool,
-  type AgentToolResult,
-} from './tool';
+import { errorResult, type AgentToolResult } from './tool';
 import { revealWords, countWords } from './stream-words';
 import { changedSpan, previewChanges, previewModel } from './preview';
 import type { PptxChange } from './ops';
 export { streamingTextPrefix } from './stream-words';
 
-export type PptxToolStreamEvent =
-  | { type: 'tool-start'; id: string; name: string }
-  | { type: 'tool-input-delta'; id: string; delta: string }
-  | { type: 'tool-input'; id: string; input: unknown }
-  | { type: 'tool-result'; id: string; result: AgentToolResult }
-  | { type: 'tool-abandoned'; id: string };
+export type PptxToolStreamEvent = AgentToolStreamEvent;
 
 export interface LiveEditWriting {
   toolCallId: string;
@@ -52,9 +42,7 @@ export interface PptxAgentOptions extends PptxToolsOptions {
   readOnly?: boolean;
 }
 export type PptxTools = ReturnType<typeof createPptxTools>;
-export interface PptxAgent extends PptxTools {
-  listTools(): ReturnType<typeof listAgentTools>;
-  callTool(name: string, input: unknown, toolCallId?: string): Promise<AgentToolResult>;
+export interface PptxAgent extends PptxTools, AgentToolSet {
   stream?: PptxAgentStream;
 }
 
@@ -263,32 +251,20 @@ export function createPptxAgent(
           calls.clear();
         })
       : undefined;
-  const tools: AgentTool[] = kit.tools.map((tool) => ({
-    ...tool,
-    execute(input, context) {
-      const id = context?.toolCallId;
-      const previous = id === undefined ? undefined : calls.get(id);
-      if (previous) return previous;
-      const result = Promise.resolve().then(async () => {
-        if (id !== undefined && stream) await stream.finishInput(id);
-        if (settled || options.signal?.aborted) return errorResult('The turn was stopped.');
-        const result = await tool.execute(input, {
-          ...context,
-          turnId: options.turnId ?? context?.turnId ?? turnId,
-        });
-        if (id !== undefined) stream?.handle({ type: 'tool-result', id, result });
-        return result;
-      });
-      if (id !== undefined) calls.set(id, result);
-      return result;
-    },
-  }));
+  const bound = bindAgentTools(kit.tools, async (tool, input, context) => {
+    const id = context.toolCallId;
+    if (id !== undefined && stream) await stream.finishInput(id);
+    if (settled || options.signal?.aborted) return errorResult('The turn was stopped.');
+    const result = await tool.execute(input, {
+      ...context,
+      turnId: options.turnId ?? context.turnId ?? turnId,
+    });
+    if (id !== undefined) stream?.handle({ type: 'tool-result', id, result });
+    return result;
+  }, calls);
   return {
     ...kit,
-    tools,
-    listTools: () => listAgentTools(tools),
-    callTool: (name, input, id) =>
-      callAgentTool(tools, name, input, id === undefined ? {} : { toolCallId: id }),
+    ...bound,
     ...(stream ? { stream } : {}),
   };
 }

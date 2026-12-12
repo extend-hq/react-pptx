@@ -1,3 +1,4 @@
+import { proposalSelection, type ProposalAcceptOptions, type ProposalSnapshot } from '@extend-ai/agent-core';
 import { requiresFreshModel } from './ops';
 import { mergePackages } from './merge';
 import type { PptxApplyOptions, PptxAgentSession, PptxPackageTransform } from './session';
@@ -7,17 +8,9 @@ import { pptxSlideId } from './read';
 export type PptxProposalEdit = Omit<PptxChange, 'operation'> & {
   operation: PptxOp | { op: 'extension'; name: string };
 };
-export interface PptxProposalSnapshot {
-  status: 'open' | 'accepting' | 'accepted' | 'discarded';
-  edits: readonly PptxProposalEdit[];
-  selected: readonly number[];
-  acceptedIndices: readonly number[];
-}
+export interface PptxProposalSnapshot extends ProposalSnapshot<PptxProposalEdit, 'open' | 'accepting' | 'accepted' | 'discarded'> {}
 
-export interface PptxProposalAcceptOptions {
-  /** Zero-based positions among the edits shown for review. */
-  only?: readonly number[];
-}
+export interface PptxProposalAcceptOptions extends ProposalAcceptOptions {}
 
 type Replay = (session: PptxAgentSession) => Promise<void>;
 interface Batch {
@@ -334,12 +327,11 @@ export class PptxProposal {
       this.pending--;
     }
   }
-  async accept({ only = this.snapshot.selected }: PptxProposalAcceptOptions = {}) {
-    if (this.getStatus() !== 'open' || !only.length || this.pending)
-      throw new Error('No ready edits to accept.');
-    const included = new Set(only);
-    const indices = this.snapshot.edits.map((_, i) => i).filter((i) => included.has(i));
-    if (indices.length !== only.length) throw new Error('Invalid edit selection.');
+  async accept({ only }: PptxProposalAcceptOptions = {}) {
+    if (this.getStatus() !== 'open' || this.pending) throw new Error('No ready edits to accept.');
+    const selection = proposalSelection(this.snapshot, only);
+    if (!selection.ok) throw new Error(selection.error.message);
+    const indices = selection.indices;
     this.publish({ status: 'accepting' });
     const { signal } = this.controller;
     try {
@@ -347,7 +339,7 @@ export class PptxProposal {
         signal,
         indices.length === this.snapshot.edits.length
           ? undefined
-          : (session) => replaySelection(session, this.batches, included, signal),
+          : (session) => replaySelection(session, this.batches, new Set(indices), signal),
       );
       this.finish({ status: 'accepted', acceptedIndices: indices, selected: indices });
       return result;

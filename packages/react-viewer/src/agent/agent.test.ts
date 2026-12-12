@@ -174,8 +174,15 @@ describe('reviewing individual edits', () => {
     await proposal.apply([{ ...edit, text: 'Included paragraph' }]);
     expect(proposal.getSnapshot().selected).toEqual([1, 2]);
     expect(proposal.getSnapshot().edits).toHaveLength(3);
-    await expect(proposal.accept({ only: [-1] })).rejects.toThrow();
-    await expect(proposal.accept({ only: [] })).rejects.toThrow();
+    proposal.setSelected(1, false);
+    proposal.setSelected(2, false);
+    await expect(proposal.accept()).rejects.toThrow(/Select at least one/);
+    for (const only of [[], [-1], [1, 3], [0.5]]) {
+      await expect(proposal.accept({ only })).rejects.toThrow();
+    }
+    expect(proposal.status).toBe('open');
+    proposal.setSelected(1, true);
+    proposal.setSelected(2, true);
     expect(session.canUndo()).toBe(false);
     await proposal.accept();
     expect(proposal.getSnapshot()).toMatchObject({ status: 'accepted', acceptedIndices: [1, 2] });
@@ -201,7 +208,9 @@ describe('reviewing individual edits', () => {
     await expect(proposal.accept({ only: [1, 2] })).rejects.toThrow(/depends/);
     expect(proposal.getStatus()).toBe('open');
     expect(session.getRevision()).toBe(0);
-    await proposal.accept({ only: [1, 3] });
+    proposal.setSelected(1, false);
+    await proposal.accept({ only: [3, 1, 1] });
+    expect(proposal.getSnapshot().acceptedIndices).toEqual([1, 3]);
     expect(findInPptx(session.getModel(), 'Second revision').total).toBe(1);
     expect(findInPptx(session.getModel(), 'First revision').total).toBe(0);
   });
