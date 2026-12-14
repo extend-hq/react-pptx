@@ -318,6 +318,12 @@ export function AgentSettingsView({
         <section className="flex flex-col gap-4">
           <h3 className="font-medium text-[13px]">Editing</h3>
           <SwitchRow
+            checked={settings.proposeEdits}
+            label="Propose edits"
+            hint="Review changes before applying them."
+            onCheckedChange={(checked) => change({ proposeEdits: checked })}
+          />
+          <SwitchRow
             checked={settings.streamEdits}
             label="Stream edits"
             hint="Show text on slides as the assistant writes. Proposed edits stay in review."
@@ -325,8 +331,8 @@ export function AgentSettingsView({
           />
           <SwitchRow
             checked={settings.followEdits}
-            hint="Moves the presentation to each change as the assistant makes it. Off, the page stays where you left it."
             label="Follow the assistant"
+            hint="Go to each change in the presentation."
             onCheckedChange={(checked) => change({ followEdits: checked })}
           />
         </section>

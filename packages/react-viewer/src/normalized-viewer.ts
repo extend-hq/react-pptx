@@ -696,6 +696,29 @@ function appendExplicitTabLayout(
   return true;
 }
 
+function visualNode({ editing: _editing, sourceXml: _source, ...node }: SlideNode & { sourceXml?: string }) {
+  return node;
+}
+
+function renderShapeText(
+  container: HTMLElement,
+  node: Extract<SlideNode, { type: 'shape' }>,
+  paragraphs: TextParagraph[],
+): void {
+  applyText(container, paragraphs, {
+    ...(node.autofit?.mode === 'normal'
+      ? {
+          fontScale: node.autofit.fontScale,
+          lineSpacingReduction: node.autofit.lineSpacingReduction,
+        }
+      : {}),
+    ...(node.textWrap !== undefined ? { textWrap: node.textWrap } : {}),
+    ...(node.spaceFirstLastParagraph !== undefined
+      ? { spaceFirstLastParagraph: node.spaceFirstLastParagraph }
+      : {}),
+  });
+}
+
 function applyText(
   container: HTMLElement,
   paragraphs: TextParagraph[],
@@ -1204,14 +1227,16 @@ export class NormalizedPresentationViewer {
     for (const [index, slide] of next.slides.entries()) {
       const old = previous.slides[index]!;
       if (old === slide) continue;
-      const { nodes: oldNodes, ...oldProperties } = old;
-      const { nodes, ...properties } = slide;
+      // Notes and playback metadata are independent of the mounted slide surface.
+      const { nodes: oldNodes, notes: _oldNotes, timing: _oldTiming, transition: _oldTransition, ...oldProperties } = old;
+      const { nodes, notes: _notes, timing: _timing, transition: _transition, ...properties } = slide;
       if (!equal(oldProperties, properties) || oldNodes.length !== nodes.length) return false;
       const changed: number[] = [];
       for (const [nodeIndex, node] of nodes.entries()) {
         if (node.id !== oldNodes[nodeIndex]?.id || node.type !== oldNodes[nodeIndex]?.type)
           return false;
-        if (!equal(node, oldNodes[nodeIndex])) changed.push(nodeIndex);
+        const before = oldNodes[nodeIndex]!;
+        if (node !== before && !equal(visualNode(node), visualNode(before))) changed.push(nodeIndex);
       }
       if (changed.length) changes.set(index, changed);
     }
@@ -1226,6 +1251,18 @@ export class NormalizedPresentationViewer {
         if (!old || old.querySelector('[contenteditable="true"]')) continue;
         const node = next.slides[slideIndex]!.nodes[index]!;
         try {
+          const before = previous.slides[slideIndex]!.nodes[index]!;
+          if (before.type === 'shape' && node.type === 'shape' && node.paragraphs && before.paragraphs) {
+            const { paragraphs: _before, ...oldShape } = before;
+            const { paragraphs, ...newShape } = node;
+            const content = old.querySelector<HTMLElement>('[data-rpv-text-content]');
+            if (content && equal(visualNode(oldShape), visualNode(newShape))) {
+              const nextText = content.cloneNode(false) as HTMLElement;
+              renderShapeText(nextText, node, paragraphs);
+              content.replaceChildren(...Array.from(nextText.childNodes));
+              continue;
+            }
+          }
           const focused = old === document.activeElement;
           const replacement = this.createNode(
             node,
@@ -1915,18 +1952,7 @@ export class NormalizedPresentationViewer {
           }
           if (node.rightToLeftColumns) textContent.style.direction = 'rtl';
         }
-        applyText(textContent, node.paragraphs, {
-          ...(node.autofit?.mode === 'normal'
-            ? {
-                fontScale: node.autofit.fontScale,
-                lineSpacingReduction: node.autofit.lineSpacingReduction,
-              }
-            : {}),
-          ...(node.textWrap !== undefined ? { textWrap: node.textWrap } : {}),
-          ...(node.spaceFirstLastParagraph !== undefined
-            ? { spaceFirstLastParagraph: node.spaceFirstLastParagraph }
-            : {}),
-        });
+        renderShapeText(textContent, node, node.paragraphs);
         textBody.append(textContent);
         // PowerPoint flips the geometry of a shape and never its glyphs: text
         // in a horizontally flipped shape or group reads normally, and a

@@ -7,6 +7,7 @@ import { usePptxViewer } from './hooks';
 import { ReactPptxViewer } from './ReactPptxViewer';
 import { usePptxViewerThumbnails } from './thumbnails';
 import type {
+  ParsedPresentation,
   PptxSlideThumbnailRenderWindow,
   PptxSlideThumbnailResolution,
   PptxViewerController,
@@ -87,7 +88,7 @@ function ThumbnailHarness({
   onSlideRendered?: (index: number, element: HTMLElement) => void;
   renderWindow?: PptxSlideThumbnailRenderWindow;
   resolution?: PptxSlideThumbnailResolution;
-  source: PresentationDocument;
+  source: PresentationDocument | ParsedPresentation;
 }) {
   const viewer = usePptxViewer();
   const { thumbnails } = usePptxViewerThumbnails(viewer.controller, {
@@ -172,6 +173,39 @@ describe('ReactPptxViewer adapter lifecycle', () => {
     host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('keeps the visible slide, artwork and filmstrip mounted through text and note previews', async () => {
+    const render = async (text: string, notes: string, sourceXml: string) => {
+      const document = documentModel('live', 2);
+      document.slides[0]!.nodes = [{
+        ...textShape,
+        shapeSvg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+        sourceXml,
+        paragraphs: [{ runs: [{ text }] }],
+      }];
+      document.slides[1]!.notes = [{ text: notes }];
+      await act(async () => root.render(
+        <ThumbnailHarness source={{ kind: 'parsed-presentation', document, warnings: [] }} />,
+      ));
+    };
+    const surfaces = () => Array.from(host.querySelectorAll('.rpv-normalized-slide'));
+    await render('Before', '', 'initial');
+    await waitFor(() => expect(surfaces()).toHaveLength(3));
+    const initial = surfaces();
+    const artwork = Array.from(host.querySelectorAll('img'));
+    expect(artwork).toHaveLength(2);
+    for (const [text, notes, source] of [
+      ['After', '', 'initial'],
+      ['After', 'First', 'initial'],
+      ['After', 'First second', 'saved'],
+    ] as const) {
+      await render(text, notes, source);
+      expect(surfaces()).toHaveLength(initial.length);
+      surfaces().forEach((surface, i) => expect(surface).toBe(initial[i]));
+      artwork.forEach((img) => expect(img.isConnected).toBe(true));
+      expect(surfaces().filter((surface) => surface.textContent?.includes(text))).toHaveLength(2);
+    }
   });
 
   it('publishes readiness before initial search, highlight, and thumbnails render', async () => {
