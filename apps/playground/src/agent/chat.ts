@@ -292,8 +292,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
         status === 'accepted' && count !== total
           ? `Accepted ${count} of ${total} edits`
           : (status === 'accepted' ? 'Accepted ' : 'Rejected ') +
-            total +
-            (total === 1 ? ' edit' : ' edits');
+            (total === 1 ? 'edit' : `${total} edits`);
       decisions.push(
         `${label}. Re-read the current document before relying on earlier proposed text.`,
       );

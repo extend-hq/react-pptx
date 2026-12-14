@@ -398,10 +398,11 @@ export const ReactPptxViewer = forwardRef<PptxViewerController, ReactPptxViewerP
       thumbnailVirtualizer.scrollToIndex(slide, { align: 'auto' });
     }, [showThumbnails, slide, thumbnailCount, thumbnailVirtualizer]);
 
+    const slideCount = parsed?.document.slides.length ?? 0;
     const controller = useMemo<PptxViewerController>(
       () => ({
         async goToSlide(index, options) {
-          const next = clampSlide(index, parsed?.document.slides.length ?? 0);
+          const next = clampSlide(index, slideCount);
           setInternalSlide(next);
           await adapterRef.current?.goToSlide(next, options);
         },
@@ -456,8 +457,7 @@ export const ReactPptxViewer = forwardRef<PptxViewerController, ReactPptxViewerP
         async renderThumbnail(index, target, options) {
           const adapter = adapterRef.current;
           if (!adapter) throw new Error('The PowerPoint viewer is not ready to render thumbnails.');
-          const count = parsed?.document.slides.length ?? 0;
-          if (!Number.isInteger(index) || index < 0 || index >= count) {
+          if (!Number.isInteger(index) || index < 0 || index >= slideCount) {
             throw new RangeError(`Slide ${index} does not exist.`);
           }
           return adapter.renderThumbnail(index, target, options?.width ?? 144);
@@ -467,7 +467,7 @@ export const ReactPptxViewer = forwardRef<PptxViewerController, ReactPptxViewerP
         getZoom: () => latestZoomRef.current,
         getResolvedZoom: () => latestResolvedZoomRef.current,
       }),
-      [adapterState?.generation, notifyZoomChange, parsed, publishZoomChange],
+      [adapterState?.generation, notifyZoomChange, slideCount, publishZoomChange],
     );
     useImperativeHandle(forwardedRef, () => controller, [controller]);
 

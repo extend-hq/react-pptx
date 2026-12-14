@@ -448,6 +448,7 @@ function ChangesCard({
       {changes.length > SHOWN_CHANGES ? (
         <button
           className="w-full border-t px-2.5 py-1 text-left text-muted-foreground text-xs outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
+          aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
           type="button"
         >
@@ -506,7 +507,7 @@ const AssistantRow = React.memo(function AssistantRow({
           part.type === 'text' ? (
             <Bubble className="max-w-full" key={index} variant="ghost">
               <BubbleContent className="w-full">
-                <Markdown className="text-[13px]" text={part.text} />
+                <Markdown className="text-[13px]" text={part.text} streaming={working && part === last} />
               </BubbleContent>
             </Bubble>
           ) : part.type === 'reasoning' ? (
@@ -620,7 +621,7 @@ function Transcript({
 }): React.ReactElement {
   const lastId = messages[messages.length - 1]?.id;
   return (
-    <MessageScrollerProvider autoScroll>
+    <MessageScrollerProvider autoScroll={running}>
       <MessageScroller>
         <MessageScrollerViewport>
           <MessageScrollerContent aria-busy={running} className="gap-5 px-4 py-4">
