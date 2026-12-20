@@ -26,4 +26,3 @@ export type {
   ExtractPresentationBlocksOptions,
 } from '@extend-ai/react-pptx-model';
 export * from './block-geometry';
-export * from './proposal-review';

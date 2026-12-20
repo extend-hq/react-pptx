@@ -85,8 +85,6 @@ try {
     'dist/index.css',
     'dist/vanilla.js',
     'dist/vanilla.d.ts',
-    'dist/agent.js',
-    'dist/agent.d.ts',
     'dist/internal.js',
     'dist/native-parser-worker.js',
     'dist/preact-license.txt',
@@ -233,7 +231,7 @@ try {
   }
 
   // The vanilla entry must work, and typecheck, without React installed.
-  for (const file of ['vanilla.js', 'vanilla.d.ts', 'agent.js', 'agent.d.ts']) {
+  for (const file of ['vanilla.js', 'vanilla.d.ts']) {
     const source = readFileSync(join(packedDirectory, 'dist', file), 'utf8');
     if (/\b(?:from\s*|import\s*\(\s*)["']react(?:-dom)?(?:\/[^"']*)?["']/.test(source)) {
       throw new Error(`dist/${file} must not import React`);
@@ -262,7 +260,7 @@ try {
   );
   writeFileSync(
     join(vanillaConsumerDirectory, 'consumer.ts'),
-    `import { openPptxSession, createPptxAgent, listAgentTools, callAgentTool } from '${manifest.name}/agent';\nexport async function drive(bytes: Uint8Array) { const session = await openPptxSession(bytes); const kit = createPptxAgent(session, { streaming: true }); const { tools, stream } = kit; stream?.getPreview(); listAgentTools(tools); try { return await callAgentTool(tools, 'pptx_read', {slide: 1}); } finally { stream?.settle(); } }\nimport { createPptxViewer, parsePresentation, type PptxVanillaViewerController } from '${manifest.name}/vanilla';\nimport '${manifest.name}/styles.css';\n\nvoid parsePresentation;\nconst viewer = createPptxViewer(document.body, { source: new Uint8Array(), showToolbar: true });\nviewer.subscribe((controller: PptxVanillaViewerController) => void controller.isLoading);\nviewer.setOptions({ source: undefined });\nviewer.destroy();\n`,
+    `import { createPptxViewer, parsePresentation, type PptxVanillaViewerController } from '${manifest.name}/vanilla';\nimport '${manifest.name}/styles.css';\n\nvoid parsePresentation;\nconst viewer = createPptxViewer(document.body, { source: new Uint8Array(), showToolbar: true });\nviewer.subscribe((controller: PptxVanillaViewerController) => void controller.isLoading);\nviewer.setOptions({ source: undefined });\nviewer.destroy();\n`,
   );
   writeFileSync(
     join(vanillaConsumerDirectory, 'tsconfig.json'),
@@ -293,7 +291,7 @@ try {
   }
   execFileSync(
     'node',
-    ['--input-type=module', '--eval', `await import('${manifest.name}/vanilla'); await import('${manifest.name}/agent')`],
+    ['--input-type=module', '--eval', `await import('${manifest.name}/vanilla')`],
     { cwd: vanillaConsumerDirectory, stdio: 'inherit' },
   );
   execFileSync('npx', ['tsc', '--project', 'tsconfig.json'], {
