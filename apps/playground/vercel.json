@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "bash ../../scripts/build-vercel.sh",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "git": { "deploymentEnabled": { "main": false } }
 }
