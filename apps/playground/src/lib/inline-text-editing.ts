@@ -1,5 +1,5 @@
 import type { SlideNode } from '@extend-ai/react-pptx-model';
-import type { ObjectEdit } from '@extend-ai/react-pptx/agent';
+import type { ObjectEdit } from './pptx-editing';
 
 export type InlineTextSession = { body: HTMLElement; finish: (save?: boolean) => void };
 

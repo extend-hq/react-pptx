@@ -1,4 +1,3 @@
-import { clippyIdleSprite } from './clippy-idle-plugin';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
@@ -6,25 +5,7 @@ import { defineConfig } from 'vite';
 const srcDir = decodeURIComponent(new URL('./src/', import.meta.url).pathname);
 
 export default defineConfig({
-  plugins: [clippyIdleSprite(), react(), tailwindcss()],
-  optimizeDeps: {
-    include: [
-      'ai',
-      '@ai-sdk/anthropic',
-      '@ai-sdk/google',
-      '@ai-sdk/openai',
-      '@anthropic-ai/sdk',
-      'openai',
-      'openai/lib/responses/ResponseInputItems',
-      'langchain',
-      '@langchain/core/messages',
-      '@langchain/core/tools',
-      '@langchain/openai',
-      '@google/adk',
-      'clippyjs',
-      'clippyjs/agents/clippy',
-    ],
-  },
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: [{ find: /^@\//, replacement: srcDir }],
   },
