@@ -1,5 +1,9 @@
 # @extend-ai/react-pptx
 
+## 0.7.1
+
+- Use the published `@extend-ai/slides` 0.6.4 parser runtime and update the bundled fallback fonts to Office Fonts 0.2.1.
+
 ## 0.7.0
 
 - Add a `@extend-ai/react-pptx/vanilla` entry for applications that do not use React. `createPptxViewer` mounts the viewer in an existing element on a bundled Preact renderer and returns an instance with `getController()`, `subscribe()`, `setOptions()`, `reload()` and `destroy()`.

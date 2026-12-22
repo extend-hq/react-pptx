@@ -42,6 +42,6 @@ export async function detectPresentationFormat(bytes: Uint8Array): Promise<WasmP
 export async function extractPresentationBlocks(document: unknown, options?: { includeWords?: boolean; includeNotes?: boolean }): Promise<unknown> {
   await initWasm();
   const extract = (runtime as unknown as { extract_presentation_blocks?: (document: unknown, options?: unknown) => unknown }).extract_presentation_blocks;
-  if (!extract) throw new Error('This runtime does not support block extraction; build with the updated Rust parser.');
+  if (!extract) throw new Error('This runtime does not support block extraction; update @extend-ai/slides.');
   return extract(document, options);
 }

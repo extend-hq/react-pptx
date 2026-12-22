@@ -32,24 +32,8 @@ jobs:
           version: 9.15.0
           cache: true
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
-        with:
-          toolchain: 1.93.1
-          targets: wasm32-unknown-unknown
-          components: rustfmt, clippy
-
-      - name: Install wasm-pack
-        run: cargo install wasm-pack --version 0.13.1 --locked
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-
-      - name: Lint Rust
-        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Build packages and playground
         run: pnpm build
@@ -57,7 +41,7 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Run unit, oracle, and Rust tests
+      - name: Run unit and oracle tests
         run: pnpm test
 
       - name: Verify published package contents
