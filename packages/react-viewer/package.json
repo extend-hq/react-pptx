@@ -1,6 +1,6 @@
 {
   "name": "@extend-ai/react-pptx",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Browser-native, virtualized JavaScript and React viewers for PowerPoint (PPTX, PPT) and OpenDocument (ODP, ODG) presentations",
   "type": "module",
   "sideEffects": [

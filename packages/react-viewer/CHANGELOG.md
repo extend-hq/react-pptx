@@ -1,7 +1,9 @@
 # @extend-ai/react-pptx
 
-## 0.7.1
+## 0.8.0
 
+- Keep slides and thumbnails mounted when an open presentation is updated. Text changes redraw only the text that changed, and changes to notes, timing or transitions no longer redraw the slide.
+- Add optional `placeholderType` to the presentation model.
 - Use the published `@extend-ai/slides` 0.6.4 parser runtime and update the bundled fallback fonts to Office Fonts 0.2.1.
 
 ## 0.7.0

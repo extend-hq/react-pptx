@@ -38,7 +38,7 @@ The source identity hashes the exact input bytes. Repacking or editing creates a
 
 ## Availability and development
 
-React PPTX 0.7.1 bundles the `@extend-ai/slides` 0.6.4 parser runtime. Older npm versions retain the parser bundled at their release.
+React PPTX 0.8.0 bundles the `@extend-ai/slides` 0.6.4 parser runtime. Older npm versions retain the parser bundled at their release.
 
 `PptxBlockHighlights` follows the DOCX highlight component's props: `block`, `blocks`, `color`, `colorForBlock` and `onGeometry` for the active block. `onGeometries` additionally reports a map for all supplied targets. `PptxWordHighlights` accepts `word` and `words` with the same active-geometry callback.
 
