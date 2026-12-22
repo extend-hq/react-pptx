@@ -1,6 +1,6 @@
 {
   "name": "@extend-ai/react-pptx",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Browser-native, virtualized JavaScript and React viewers for PowerPoint (PPTX, PPT) and OpenDocument (ODP, ODG) presentations",
   "type": "module",
   "sideEffects": [
@@ -47,7 +47,7 @@
     }
   },
   "devDependencies": {
-    "@extend-ai/office-fonts": "https://github.com/extend-hq/rust-office/releases/download/office-fonts-v0.1.0/extend-ai-office-fonts-0.1.0.tgz",
+    "@extend-ai/office-fonts": "0.2.1",
     "@tanstack/react-virtual": "^3.13.12",
     "@tanstack/virtual-core": "^3.13.12",
     "@types/react": "^19.1.6",

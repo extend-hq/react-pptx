@@ -1,30 +1,25 @@
-import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { resolve, dirname } from 'node:path';
+// Copies the parser runtime from the installed @extend-ai/slides package.
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const upstream = process.env.RUST_OFFICE_PATH;
-let crate = root;
-if (upstream) {
-  const dukeCrate = resolve(upstream, 'crates/duke-slides-wasm');
-  crate = existsSync(dukeCrate) ? dukeCrate : resolve(upstream, 'crates/rust-pptx-wasm');
-}
-const result = spawnSync(
-  'wasm-pack',
-  [
-    'build',
-    crate,
-    '--target',
-    'web',
-    '--out-name',
-    'pptx_wasm',
-    '--out-dir',
-    resolve(root, 'packages/wasm/pkg'),
-    '--release',
-    '--',
-    '--locked',
-  ],
-  { cwd: root, stdio: 'inherit' },
+
+const wasmPackage = fileURLToPath(new URL('../packages/wasm/', import.meta.url));
+const output = join(wasmPackage, 'pkg');
+const manifest = createRequire(join(wasmPackage, 'package.json')).resolve(
+  '@extend-ai/slides/package.json',
 );
-if (result.error) throw result.error;
-process.exit(result.status ?? 1);
+const slides = join(dirname(manifest), 'generated');
+
+mkdirSync(output, { recursive: true });
+for (const extension of ['js', 'd.ts']) {
+  // The bindings name the binary beside them; bundlers resolve that name, so it must match the shipped file.
+  const source = readFileSync(join(slides, `extend_ai_slides.${extension}`), 'utf8');
+  writeFileSync(
+    join(output, `pptx_wasm.${extension}`),
+    source
+      .replaceAll('extend_ai_slides_bg.wasm', 'pptx_wasm_bg.wasm')
+      .replace('extend_ai_slides.d.ts', 'pptx_wasm.d.ts'),
+  );
+}
+copyFileSync(join(slides, 'extend_ai_slides_bg.wasm'), join(output, 'pptx_wasm_bg.wasm'));

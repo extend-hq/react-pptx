@@ -29,7 +29,7 @@ export function Deck({ file }: { file: File }) {
 
 ## Development
 
-Use Node.js from [`.nvmrc`](.nvmrc), pnpm 9.15.0, Rust, `wasm-pack` and the `wasm32-unknown-unknown` target. Supported Node ranges are in [package.json](package.json).
+Use Node.js from [`.nvmrc`](.nvmrc) and pnpm 9.15.0. Supported Node ranges are in [package.json](package.json).
 
 ```bash
 pnpm install --frozen-lockfile
@@ -41,7 +41,7 @@ pnpm exec playwright install chromium
 pnpm test:visual --project=chromium
 ```
 
-`pnpm dev` rebuilds WASM, the model and the viewer before starting the playground at [localhost:4173](http://localhost:4173). Restart it after changing the Rust dependency. The React-free demo of the `/vanilla` entry is at `/vanilla.html`.
+`pnpm dev` builds the parser loader, the model and the viewer before starting the playground at [localhost:4173](http://localhost:4173). Restart it after changing the `@extend-ai/slides` version in [packages/wasm](packages/wasm/package.json). The React-free demo of the `/vanilla` entry is at `/vanilla.html`.
 
 The [playground](https://react-pptx-alpha.vercel.app/) opens PPTX files in edit mode. Click slide text or table cells to edit directly, drag an object’s border to move it, or use its eight handles to resize it. Double-click selects a word; Escape finishes text editing and keeps the object selected. Arrow keys move selected objects, and Tab cycles through them. Changes save when you leave a text box without reloading the slide. Undo/redo and Download preserve edits in the original PPTX package. The **Read only** switch disables editing; legacy PPT files and inherited layout/master objects remain read only. This editor is implemented in the playground; the published viewer API remains a viewer. The default presentation is a licensed excerpt with [source and adaptation credits](apps/playground/public/samples/ATTRIBUTION.txt).
 
@@ -51,11 +51,11 @@ Use the theme picker in the upper right to switch between Default, Windows 98, L
 | --- | --- |
 | Public viewer, controller, hooks and vanilla entry | [packages/react-viewer](packages/react-viewer) |
 | Presentation model | [packages/presentation-model](packages/presentation-model) |
-| Rust/WASM adapter and browser loader | [packages/wasm](packages/wasm) |
+| Parser runtime and browser loader | [packages/wasm](packages/wasm) |
 | Playground and validation | [apps/playground](apps/playground), [tests](tests), [fidelity harness](docs/fidelity-harness.md) |
 | Architecture and releases | [Architecture](docs/architecture.md), [release guide](docs/releasing.md) |
 
-Parser and shared rendering fixes belong in [Duke Office](https://github.com/extend-hq/duke-office); this repository owns the browser adapter and React rendering. The private native-reference corpus uses `pnpm powerpoint-oracle:validate` and `pnpm powerpoint-oracle:compare`.
+Parser and shared rendering fixes belong in Office Kit, which publishes the parser to npm as [`@extend-ai/slides`](https://www.npmjs.com/package/@extend-ai/slides); this repository owns the browser loader and React rendering. The private native-reference corpus uses `pnpm powerpoint-oracle:validate` and `pnpm powerpoint-oracle:compare`.
 
 ## Rendering boundaries
 

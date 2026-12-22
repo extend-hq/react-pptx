@@ -3,7 +3,7 @@
 ## Office parsing and chart rendering
 
 The browser runtime bundles the PowerPoint parser, OpenDocument parser, shared
-OfficeArt renderer, and chart renderer from [Duke Office](https://github.com/extend-hq/duke-office).
+OfficeArt renderer, and chart renderer from [`@extend-ai/slides`](https://www.npmjs.com/package/@extend-ai/slides).
 Their MIT license is included in the published package at
 `THIRD_PARTY_LICENSES/extend-office.txt`.
 
