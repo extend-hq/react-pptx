@@ -140,6 +140,23 @@ await mkdir(playgroundPublic, { recursive: true });
 await copyFile(fixturePath, path.join(playgroundPublic, 'viewer-smoke.pptx'));
 console.log(fixturePath);
 
+// The second-level bullet of python-pptx's default template: an en dash at
+// 28pt with a 22.5pt hanging indent, which the dash and its space overfill.
+const bullets = new PptxGenJS();
+bullets.layout = 'LAYOUT_WIDE';
+bullets.addSlide().addText('Second level', {
+  x: 1,
+  y: 1,
+  w: 8,
+  h: 1,
+  fontFace: 'Arial',
+  fontSize: 28,
+  bullet: { characterCode: '2013', indent: 22.5 },
+});
+const bulletsPath = path.join(outputDirectory, 'wide-bullet.pptx');
+await bullets.writeFile({ fileName: bulletsPath });
+console.log(bulletsPath);
+
 // Chart showcase: one deck covering the chart types the viewer renders with
 // react-xlsx parity, for manual QA in the playground.
 const charts = new PptxGenJS();
