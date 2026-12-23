@@ -795,6 +795,8 @@ function applyText(
       if (!paragraph.rtl && paragraph.indentEmu !== undefined && paragraph.indentEmu < 0) {
         marker.style.display = 'inline-block';
         marker.style.width = `${-paragraph.indentEmu / EMU_PER_CSS_PIXEL}px`;
+        // A bullet wider than the indent must not wrap inside its own box.
+        marker.style.whiteSpace = 'nowrap';
       }
       const textFont = surroundingRun ? runFontFamily(surroundingRun) : undefined;
       // A bullet mapped out of a symbol font is drawn in the text font. The

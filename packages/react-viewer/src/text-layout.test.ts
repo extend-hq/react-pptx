@@ -115,6 +115,7 @@ describe('DrawingML text layout semantics', () => {
     expect(paragraphs[1]!.style.textIndent).toBe('-24px');
     expect(marker.style.display).toBe('inline-block');
     expect(marker.style.width).toBe('24px');
+    expect(marker.style.whiteSpace).toBe('nowrap');
 
     const japanese = [...paragraphs[2]!.querySelectorAll<HTMLElement>('span')].find(
       (span) => span.textContent === '日本語',
